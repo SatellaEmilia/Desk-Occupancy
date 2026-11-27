@@ -1,4 +1,4 @@
-import { createReportSource } from "./report-source.js";
+import { createReportSource } from "./report-source.js?v=eec4f00db216";
 
 const reportDate = document.getElementById("reportDate");
 const previousDay = document.getElementById("previousDay");

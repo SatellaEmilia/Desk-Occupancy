@@ -29,7 +29,7 @@ const serverSource = {
 export async function createReportSource(useBrowserDemo) {
   if (!useBrowserDemo) return serverSource;
 
-  const { createDemo } = await import("./demo.js");
+  const { createDemo } = await import("./demo.js?v=eec4f00db216");
   const demo = createDemo();
   return {
     loadDay: demo.dailyReport,
