@@ -1,7 +1,23 @@
 # Desk Occupancy
 
-See which desks are free, then pick a date to see how they were used.
+See which desks are free and how they were used throughout the day.
 
-[Open Desk Occupancy](https://satellaemilia.github.io/desk-occupancy-dashboard/)
+[Open the dashboard](https://satellaemilia.github.io/desk-occupancy-dashboard/)
 
-The demo runs in your browser with six simulated desks. You can pause the readings, browse the past week, and download a daily report as a CSV.
+## Using the dashboard
+
+- Check **Available now** for the count of free desks and **Desk status** for each desk.
+- Pick a date to see hourly occupancy and the time each desk was monitored or occupied.
+- Select **Download CSV** to save the report for that date.
+
+The public demo runs in your browser with six simulated desks and seven days of reports. Use **Pause simulation** to see how the dashboard handles a gap in readings.
+
+## Preview locally
+
+Download or clone this repository. From the repository folder, start a local server with Python 3.
+
+```sh
+python -m http.server 8000 --bind 127.0.0.1
+```
+
+Open [the local preview](http://127.0.0.1:8000/).
