@@ -9,6 +9,7 @@ See which desks are free and how they were used throughout the day.
 - Check **Available now** for the count of free desks and **Desk status** for each desk.
 - Pick a date to see hourly occupancy and the time each desk was monitored or occupied.
 - Select **Download CSV** to save the report for that date.
+- See how productive of the worker
 
 The public demo runs in your browser with six simulated desks and seven days of reports. Use **Pause simulation** to see how the dashboard handles a gap in readings.
 
