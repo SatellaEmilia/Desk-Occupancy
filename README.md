@@ -2,7 +2,7 @@
 
 See which desks are free and how they were used throughout the day.
 
-[Open the dashboard](https://satellaemilia.github.io/desk-occupancy-dashboard/)
+[Open the dashboard](https://satellaemilia.github.io/Desk-Occupancy/)
 
 ## Using the dashboard
 
