@@ -4,50 +4,39 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>Desk Occupancy Dashboard</title>
+  <title>Desk Occupancy</title>
   <link rel="stylesheet" href="./style.css">
   <script src="./app.js" type="module"></script>
 </head>
 <body>
-  <header class="topbar">
-    <div class="shell topbar-inner">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true"><span></span></span>
-        <span>Desk Occupancy</span>
+  <header class="shell page-header">
+    <div>
+      <h1>Desk Occupancy</h1>
+      <div class="source">
+        <span class="source-label" id="sourceLabel" data-state="starting" role="status">Connecting…</span>
+        <span class="last-reading" id="lastReading" hidden></span>
       </div>
-      <span class="demo" id="demoBadge" hidden>Simulated data</span>
     </div>
+    <button class="simulator-button" id="simulatorButton" type="button" hidden>Pause simulation</button>
   </header>
 
   <main class="shell">
-    <div class="overview">
-      <div>
-        <h1>Desk Occupancy Dashboard</h1>
-        <div class="source">
-          <span class="source-label" id="sourceLabel" data-state="starting" role="status">Connecting</span>
-          <span class="last-reading" id="lastReading" hidden></span>
-        </div>
-      </div>
-      <button class="simulator-button" id="simulatorButton" type="button" hidden>Pause simulation</button>
-    </div>
-
     <noscript><p class="notice">Enable JavaScript to view the dashboard.</p></noscript>
     <p class="notice" id="notice" role="status" hidden></p>
     <p class="notice" id="simulatorNotice" role="status" hidden></p>
 
-    <section class="live-grid" aria-label="Live desk status">
-      <article class="availability-panel" aria-labelledby="availabilityTitle">
-        <h2 id="availabilityTitle">Desk availability</h2>
+    <section class="live-grid" aria-labelledby="availabilityTitle">
+      <div class="availability-panel">
+        <h2 id="availabilityTitle">Available now</h2>
         <p class="availability-total"><strong id="availableCount">—</strong><span id="totalCount"></span></p>
-        <p class="availability-caption">Desks available now</p>
         <ul class="availability-breakdown">
           <li><span class="status-dot" data-state="occupied" aria-hidden="true"></span><strong id="occupiedCount">—</strong> occupied</li>
           <li><span class="status-dot" data-state="unknown" aria-hidden="true"></span><strong id="unknownCount">—</strong> unknown</li>
         </ul>
-      </article>
+      </div>
 
-      <div class="panel live-panel" aria-labelledby="liveDesksTitle">
-        <h2 id="liveDesksTitle">Live desks</h2>
+      <div class="live-panel" aria-labelledby="liveDesksTitle">
+        <h2 id="liveDesksTitle">Desk status</h2>
         <ul class="live-desks" id="liveDesks"></ul>
         <p class="empty" id="liveEmpty">Loading desk status…</p>
       </div>
@@ -57,15 +46,15 @@
       <div class="report-heading">
         <div>
           <h2 id="reportTitle">Daily report</h2>
-          <p id="dateDescription">Seat time across monitored desks</p>
+          <p id="dateDescription"></p>
         </div>
         <div class="toolbar">
-          <div class="date-control" role="group" aria-label="Report date">
+          <div class="date-control" role="group" aria-label="Browse reports by date">
             <button type="button" class="date-step previous" id="previousDay" aria-label="Previous day" disabled></button>
             <input type="date" id="reportDate" aria-label="Report date" disabled>
             <button type="button" class="date-step next" id="nextDay" aria-label="Next day" disabled></button>
           </div>
-          <a class="export" id="exportCsv" aria-disabled="true"><span class="download-mark" aria-hidden="true"></span>Export CSV</a>
+          <a class="export" id="exportCsv" aria-disabled="true"><span class="download-mark" aria-hidden="true"></span>Download CSV</a>
         </div>
       </div>
 
@@ -73,17 +62,14 @@
         <article class="metric">
           <h3>Occupied time</h3>
           <p class="metric-value" id="occupiedTime">—</p>
-          <p>Combined seat time</p>
         </article>
         <article class="metric">
           <h3>Monitored time</h3>
           <p class="metric-value" id="monitoredTime">—</p>
-          <p>Combined time with occupancy data</p>
         </article>
         <article class="metric">
           <h3>Occupancy rate</h3>
           <p class="metric-value" id="occupancyRate">—</p>
-          <p>Share of monitored time occupied</p>
         </article>
       </section>
 
@@ -91,7 +77,7 @@
         <section class="panel chart-panel" aria-labelledby="chartTitle">
           <div class="panel-title">
             <h3 id="chartTitle">Occupancy by hour</h3>
-            <p>Across all desks, in local time</p>
+            <p>Percentage of monitored time that desks were occupied</p>
           </div>
           <div class="chart" id="chart" hidden>
             <div class="chart-grid" aria-hidden="true">
@@ -113,7 +99,10 @@
           <div class="panel-title">
             <h3 id="desksTitle">Time by desk</h3>
           </div>
-          <ul class="desk-list" id="deskList"></ul>
+          <table class="desk-table" id="deskTable" aria-labelledby="desksTitle" hidden>
+            <thead><tr><th scope="col">Desk</th><th scope="col">Occupied</th><th scope="col">Monitored</th></tr></thead>
+            <tbody id="deskRows"></tbody>
+          </table>
           <p class="empty" id="deskEmpty">Loading desk data…</p>
         </section>
       </div>

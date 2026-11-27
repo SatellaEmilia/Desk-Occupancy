@@ -1,22 +1,23 @@
-"use strict";
+import { createReportSource } from "./report-source.js";
 
 const reportDate = document.getElementById("reportDate");
 const previousDay = document.getElementById("previousDay");
 const nextDay = document.getElementById("nextDay");
 const exportCsv = document.getElementById("exportCsv");
 const dateDescription = document.getElementById("dateDescription");
+const notice = document.getElementById("notice");
+
 const sourceLabel = document.getElementById("sourceLabel");
 const lastReading = document.getElementById("lastReading");
-const demoBadge = document.getElementById("demoBadge");
 const simulatorButton = document.getElementById("simulatorButton");
 const simulatorNotice = document.getElementById("simulatorNotice");
-const notice = document.getElementById("notice");
 const availableCount = document.getElementById("availableCount");
 const totalCount = document.getElementById("totalCount");
 const occupiedCount = document.getElementById("occupiedCount");
 const unknownCount = document.getElementById("unknownCount");
 const liveDesks = document.getElementById("liveDesks");
 const liveEmpty = document.getElementById("liveEmpty");
+
 const occupiedTime = document.getElementById("occupiedTime");
 const monitoredTime = document.getElementById("monitoredTime");
 const occupancyRate = document.getElementById("occupancyRate");
@@ -25,17 +26,18 @@ const chartEmpty = document.getElementById("chartEmpty");
 const chartColumns = document.getElementById("chartColumns");
 const chartFooter = document.getElementById("chartFooter");
 const chartReadout = document.getElementById("chartReadout");
-const deskList = document.getElementById("deskList");
+const deskTable = document.getElementById("deskTable");
+const deskRows = document.getElementById("deskRows");
 const deskEmpty = document.getElementById("deskEmpty");
 
 const hiddenChartText = "Select an hour for details";
 const weekdayFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeZone: "UTC" });
 const percentFormatter = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
 const deskStatuses = { occupied: "Occupied", vacant: "Available", unknown: "Unknown" };
+const cameraStatuses = { starting: "Waiting for camera…", online: "Camera connected", offline: "Camera offline" };
+const demoStatuses = { starting: "Starting simulation…", online: "Simulated readings", offline: "Simulation reconnecting…" };
 const refreshMilliseconds = 3000;
-const browserDemo = document.documentElement.dataset.source === "demo"
-  ? (await import("./demo.js")).createDemo()
-  : null;
+const source = await createReportSource(document.documentElement.dataset.source === "demo");
 
 let request;
 let report;
@@ -75,7 +77,8 @@ function clearReport(message) {
   chartFooter.hidden = true;
   chartEmpty.hidden = false;
   chartEmpty.textContent = message;
-  deskList.replaceChildren();
+  deskTable.hidden = true;
+  deskRows.replaceChildren();
   deskEmpty.hidden = false;
   deskEmpty.textContent = message;
   exportCsv.removeAttribute("href");
@@ -97,18 +100,17 @@ function renderLive(data, connected) {
   }
 
   const demo = data.mode === "demo";
-  demoBadge.hidden = !demo;
   simulatorButton.hidden = !demo;
   simulatorButton.disabled = simulatorPending || !connected;
   simulatorButton.dataset.paused = String(data.demo_paused);
   simulatorButton.textContent = data.demo_paused ? "Resume simulation" : "Pause simulation";
-  const source = demo ? "Simulator" : "Camera";
   if (!connected) {
     setSource("offline", "Dashboard disconnected");
   } else if (data.demo_paused) {
     setSource("paused", "Simulation paused");
   } else {
-    setSource(data.source_status, `${source} ${data.source_status}`);
+    const sourceStatus = demo ? demoStatuses : cameraStatuses;
+    setSource(data.source_status, sourceStatus[data.source_status]);
   }
 
   lastReading.hidden = !data.last_reading_at;
@@ -116,7 +118,7 @@ function renderLive(data, connected) {
     const time = createElement("time", "", data.last_reading_at.slice(11, 19));
     time.dateTime = data.last_reading_at;
     time.title = data.timezone;
-    lastReading.replaceChildren("Last reading ", time);
+    lastReading.replaceChildren("Updated ", time);
   }
 
   const counts = { occupied: 0, vacant: 0, unknown: 0 };
@@ -125,18 +127,16 @@ function renderLive(data, connected) {
     const state = online && Object.hasOwn(deskStatuses, desk.status) ? desk.status : "unknown";
     counts[state] += 1;
     const card = createElement("li", "live-desk");
-    const icon = createElement("span", "desk-icon");
-    icon.setAttribute("aria-hidden", "true");
     const status = createElement("span", "desk-state", deskStatuses[state]);
     status.dataset.state = state;
-    card.append(icon, createElement("strong", "live-desk-name", desk.label), status);
+    card.append(createElement("strong", "live-desk-name", desk.label), status);
     return card;
   });
   liveDesks.replaceChildren(...cards);
   liveEmpty.hidden = cards.length > 0;
   liveEmpty.textContent = "No desks configured.";
   availableCount.textContent = counts.vacant;
-  totalCount.textContent = ` of ${cards.length}`;
+  totalCount.textContent = `of ${cards.length} ${cards.length === 1 ? "desk" : "desks"}`;
   occupiedCount.textContent = counts.occupied;
   unknownCount.textContent = counts.unknown;
 }
@@ -161,6 +161,23 @@ function selectHour(index, focus = false) {
   if (focus) selected.focus();
 }
 
+function createHourButton(labelText, index) {
+  const button = createElement("button", "hour");
+  button.type = "button";
+  button.tabIndex = index === 0 ? 0 : -1;
+  button.setAttribute("aria-pressed", "false");
+  button.addEventListener("click", () => selectHour(index));
+
+  const bar = createElement("span", "bar");
+  bar.setAttribute("aria-hidden", "true");
+  const label = createElement("span", "hour-label", labelText.slice(0, 5));
+  label.classList.toggle("compact-label", index % 4 !== 0);
+  label.classList.toggle("extra-label", index % 8 !== 0);
+  label.setAttribute("aria-hidden", "true");
+  button.append(bar, label);
+  return button;
+}
+
 function renderChart(hours, sameDate) {
   const hasData = hours.some(hour => hour.observed_seconds > 0);
   chart.hidden = !hasData;
@@ -174,34 +191,19 @@ function renderChart(hours, sameDate) {
   }
 
   if (!sameDate || chartColumns.childElementCount !== hours.length) {
-    chartColumns.replaceChildren();
+    chartColumns.replaceChildren(...hours.map((hour, index) => createHourButton(hour.label, index)));
     selectedHour = null;
     chartReadout.textContent = hiddenChartText;
   }
   chartColumns.style.setProperty("--hour-count", hours.length);
 
   hours.forEach((hour, index) => {
-    let button = chartColumns.children[index];
-    if (!button) {
-      button = createElement("button", "hour");
-      button.type = "button";
-      button.tabIndex = index === 0 ? 0 : -1;
-      button.setAttribute("aria-pressed", "false");
-      const label = createElement("span", "hour-label", hour.label.slice(0, 5));
-      if (index % 4 !== 0) label.classList.add("compact-label");
-      if (index % 8 !== 0) label.classList.add("extra-label");
-      label.setAttribute("aria-hidden", "true");
-      const bar = createElement("span", "bar");
-      bar.setAttribute("aria-hidden", "true");
-      button.append(bar, label);
-      button.addEventListener("click", () => selectHour(index));
-      chartColumns.append(button);
-    }
-
+    const button = chartColumns.children[index];
+    const bar = button.firstElementChild;
     const hasObservations = hour.observed_seconds > 0;
     const height = hasObservations ? rate(hour.occupied_seconds, hour.observed_seconds) * 100 : 0;
-    button.firstElementChild.classList.toggle("no-data", !hasObservations);
-    button.firstElementChild.style.setProperty("--bar-height", `${height}%`);
+    bar.classList.toggle("no-data", !hasObservations);
+    bar.style.setProperty("--bar-height", `${height}%`);
     button.title = describeHour(hour);
     button.setAttribute("aria-label", button.title);
   });
@@ -211,18 +213,21 @@ function renderChart(hours, sameDate) {
 
 function renderDesks(data) {
   const hasDesks = data.desks.length > 0;
+  deskTable.hidden = !hasDesks;
   deskEmpty.hidden = hasDesks;
   deskEmpty.textContent = "No desks configured.";
 
   const rows = data.desks.map(desk => {
-    const row = createElement("li", "desk");
+    const row = document.createElement("tr");
     const tracked = desk.observed_seconds > 0;
-    const timeLabel = tracked ? `${duration(desk.occupied_seconds)} occupied` : "No data";
-    row.append(createElement("span", "desk-name", desk.label), createElement("span", "desk-time", timeLabel));
-    if (tracked) row.append(createElement("span", "desk-observed", `${duration(desk.observed_seconds)} monitored`));
+    const name = createElement("th", "desk-name", desk.label);
+    name.scope = "row";
+    const occupied = tracked ? duration(desk.occupied_seconds) : "No data";
+    const monitored = tracked ? duration(desk.observed_seconds) : "—";
+    row.append(name, createElement("td", "desk-time", occupied), createElement("td", "desk-time", monitored));
     return row;
   });
-  deskList.replaceChildren(...rows);
+  deskRows.replaceChildren(...rows);
 }
 
 function render(data) {
@@ -237,12 +242,9 @@ function render(data) {
   reportDate.disabled = false;
   previousDay.disabled = false;
   nextDay.disabled = data.date >= data.today;
-  if (browserDemo) {
-    exportCsv.download = `desk-occupancy-${data.date}.csv`;
-    exportCsv.href = `data:text/csv;charset=utf-8,${encodeURIComponent(browserDemo.toCsv(data))}`;
-  } else {
-    exportCsv.href = `/api/day.csv?date=${encodeURIComponent(data.date)}`;
-  }
+  const csv = source.csvLink(data);
+  exportCsv.href = csv.href;
+  if (csv.filename) exportCsv.download = csv.filename;
   exportCsv.removeAttribute("aria-disabled");
 
   const totals = data.desks.reduce((result, desk) => {
@@ -262,25 +264,16 @@ async function loadDay(date, refresh = false) {
   request?.abort();
   const controller = new AbortController();
   request = controller;
-  const suffix = date ? `?date=${encodeURIComponent(date)}` : "";
 
   if (!refresh && date !== report?.date) {
     report = undefined;
-    dateDescription.textContent = "Seat time across monitored desks";
+    dateDescription.textContent = "";
     clearReport("Loading report…");
     showNotice(notice, "");
   }
 
   try {
-    let data;
-    if (browserDemo) {
-      data = browserDemo.dailyReport(date);
-    } else {
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]);
-      const response = await fetch(`/api/day${suffix}`, { signal, cache: "no-store" });
-      if (!response.ok) throw new Error(`Report request failed with ${response.status}`);
-      data = await response.json();
-    }
+    const data = await source.loadDay(date, controller.signal);
     if (controller.signal.aborted) return;
     render(data);
     showNotice(notice, "");
@@ -301,18 +294,7 @@ async function toggleSimulation() {
   showNotice(simulatorNotice, "");
 
   try {
-    const paused = !liveReport.demo_paused;
-    if (browserDemo) {
-      browserDemo.setPaused(paused);
-    } else {
-      const response = await fetch("/api/demo", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ paused }),
-        signal: AbortSignal.timeout(5000),
-      });
-      if (!response.ok) throw new Error(`Simulator request failed with ${response.status}`);
-    }
+    await source.setPaused(!liveReport.demo_paused);
   } catch {
     showNotice(simulatorNotice, "Couldn’t change the simulation. Check its status and try again.");
   } finally {
