@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "node hosted/build.mjs",
+  "outputDirectory": "vercel-public",
+  "functions": {
+    "api/view.js": { "includeFiles": "static/index.html" }
+  },
+  "rewrites": [
+    { "source": "/", "destination": "/api/view" }
+  ]
+}

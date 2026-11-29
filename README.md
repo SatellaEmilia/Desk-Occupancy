@@ -4,6 +4,8 @@ See which desks are free and how they were used throughout the day.
 
 [Open the dashboard](https://satellaemilia.github.io/Desk-Occupancy/)
 
+[Raspberry Pi source code and setup guide](raspberry-pi/README.md)
+
 ## Using the dashboard
 
 - Check **Available now** for the count of free desks and **Desk status** for each desk.

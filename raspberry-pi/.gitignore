@@ -1,0 +1,12 @@
+/config.json
+/.vercel/
+/vercel-public/
+/data/
+/models/
+/pages/
+/.venv/
+__pycache__/
+*.pyc
+
+.vercel
+.env*

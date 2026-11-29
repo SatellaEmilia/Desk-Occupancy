@@ -1,0 +1,20 @@
+{
+  "timezone": "Asia/Bangkok",
+  "database": "data/occupancy.sqlite3",
+  "retention_days": 30,
+  "sample_seconds": 2,
+  "occupied_seconds_to_confirm": 4,
+  "vacant_seconds_to_confirm": 6,
+  "camera": {
+    "backend": "picamera2",
+    "device": 0,
+    "width": 640,
+    "height": 480,
+    "model": "models/picodet_m_416_coco_lcnet.onnx",
+    "confidence": 0.55
+  },
+  "desks": [
+    {"id": "desk-01", "label": "Desk 01", "zone": [0.08, 0.23, 0.43, 0.73]},
+    {"id": "desk-02", "label": "Desk 02", "zone": [0.56, 0.23, 0.91, 0.73]}
+  ]
+}

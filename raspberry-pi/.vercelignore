@@ -1,0 +1,12 @@
+.archify
+.env*
+.vercel
+.venv
+desk_monitor
+models
+data
+pages
+config.json
+config.example.json
+vercel-public
+__pycache__
