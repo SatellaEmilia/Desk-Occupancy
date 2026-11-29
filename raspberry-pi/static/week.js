@@ -4,6 +4,7 @@ const weekday = new Intl.DateTimeFormat(undefined, { weekday: "short", timeZone:
 const longDate = new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeZone: "UTC" });
 const calendarRange = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
 const clockHours = Array.from({ length: 24 }, (_, hour) => `${String(hour).padStart(2, "0")}:00`);
+const minimumMonitoredSeconds = 15 * 60;
 
 function dateOf(value) {
   return new Date(`${value}T12:00:00Z`);
@@ -74,18 +75,61 @@ function level(occupied, observed) {
   return share < 2 / 3 ? "medium" : "high";
 }
 
+function visibleHours(labels, dayTotals, mode) {
+  const hours = Array.from(labels).sort();
+  if (mode === "all") return hours;
+
+  const observed = hours.filter(hour => dayTotals.some(totals => totals.get(hour)?.observed > 0));
+  return observed.length ? hours.slice(hours.indexOf(observed[0]), hours.indexOf(observed.at(-1)) + 1) : hours;
+}
+
+function rankHours(summaries) {
+  const recorded = summaries.filter(hour => hour.observed > 0);
+  if (!recorded.length) return null;
+
+  const requiredDays = Math.min(2, Math.max(...recorded.map(hour => hour.coveredDays)));
+  const eligible = recorded.filter(hour => hour.coveredDays >= requiredDays);
+  const byCoverage = (first, second) => second.coveredDays - first.coveredDays
+    || second.observedDays - first.observedDays || second.observed - first.observed;
+  const busiest = eligible.filter(hour => hour.occupied > 0)
+    .sort((first, second) => second.rate - first.rate || second.occupied - first.occupied || byCoverage(first, second))[0];
+  const quietest = [...eligible].sort((first, second) => first.rate - second.rate || byCoverage(first, second))[0];
+  const tied = eligible.length > 1 && eligible.every(hour => Math.abs(hour.rate - quietest.rate) < 0.0000001);
+  return {
+    busiest,
+    quietest: eligible.length > 1 && quietest.rate < 1 ? quietest : undefined,
+    eligible: eligible.length,
+    requiredDays,
+    tied,
+  };
+}
+
 export function createWeekComparison({ loadWeek, duration, formatRate }) {
   const panel = document.getElementById("weekPanel");
   const range = document.getElementById("weekRange");
   const previous = document.getElementById("weekPrevious");
   const next = document.getElementById("weekNext");
   const deskFilter = document.getElementById("weekDesk");
+  const hoursFilter = document.getElementById("weekHours");
   const deskCoverage = document.getElementById("weekDeskCoverage");
   const status = document.getElementById("weekStatus");
   const view = document.getElementById("weekView");
   const columns = document.getElementById("weekColumns");
   const rows = document.getElementById("weekRows");
-  const peak = document.getElementById("weekPeak");
+  const insights = document.getElementById("weekInsights");
+  const insightNote = document.getElementById("weekInsightNote");
+  const busy = {
+    button: document.getElementById("weekBusy"),
+    label: document.getElementById("weekBusyLabel"),
+    hour: document.getElementById("weekBusyHour"),
+    detail: document.getElementById("weekBusyDetail"),
+  };
+  const quiet = {
+    button: document.getElementById("weekQuiet"),
+    label: document.getElementById("weekQuietLabel"),
+    hour: document.getElementById("weekQuietHour"),
+    detail: document.getElementById("weekQuietDetail"),
+  };
   const upcomingKey = document.getElementById("weekUpcomingKey");
   const unavailableKey = document.getElementById("weekUnavailableKey");
   const readout = document.getElementById("weekReadout");
@@ -98,7 +142,6 @@ export function createWeekComparison({ loadWeek, duration, formatRate }) {
   let selected;
   let selectedDesk = "";
   let renderedDesks = "";
-  let peakCell;
   let nearView = false;
   let renderedHours = "";
 
@@ -106,6 +149,8 @@ export function createWeekComparison({ loadWeek, duration, formatRate }) {
     if (!keepView) {
       view.hidden = true;
       deskCoverage.hidden = true;
+      insights.hidden = true;
+      hoursFilter.disabled = true;
     }
     status.hidden = false;
     if (status.textContent !== message) status.textContent = message;
@@ -139,9 +184,12 @@ export function createWeekComparison({ loadWeek, duration, formatRate }) {
     const viewport = scroll.getBoundingClientRect();
     const bounds = button.getBoundingClientRect();
     const left = viewport.left + columns.firstElementChild.getBoundingClientRect().width;
+    const right = viewport.right - columns.lastElementChild.getBoundingClientRect().width;
     const top = viewport.top + columns.getBoundingClientRect().height;
-    if (bounds.left < left) scroll.scrollLeft += bounds.left - left - 4;
-    if (bounds.right > viewport.right) scroll.scrollLeft += bounds.right - viewport.right + 4;
+    if (!button.dataset.average) {
+      if (bounds.left < left) scroll.scrollLeft += bounds.left - left - 4;
+      if (bounds.right > right) scroll.scrollLeft += bounds.right - right + 4;
+    }
     if (center) {
       scroll.scrollTop += (bounds.top + bounds.bottom - top - viewport.bottom) / 2;
     } else {
@@ -163,6 +211,46 @@ export function createWeekComparison({ loadWeek, duration, formatRate }) {
     if (readout.textContent !== button.title) readout.textContent = button.title;
   }
 
+  function updateCell(button, share, description, occupied, observed) {
+    if (button.textContent !== share) button.textContent = share;
+    if (button.title !== description) {
+      button.title = description;
+      button.setAttribute("aria-label", description);
+    }
+    button.dataset.level = level(occupied, observed);
+  }
+
+  function updateInsight(card, hour, label, noData) {
+    const hourLabel = hour?.hour ?? "—";
+    const detail = hour
+      ? `${formatRate(hour.occupied, hour.observed)} occupied · ${hour.observedDays} ${hour.observedDays === 1 ? "day" : "days"} · ${duration(hour.observed)} monitored`
+      : noData;
+    if (card.label.textContent !== label) card.label.textContent = label;
+    if (card.hour.textContent !== hourLabel) card.hour.textContent = hourLabel;
+    if (card.detail.textContent !== detail) card.detail.textContent = detail;
+    card.button.disabled = !hour;
+    card.target = hour?.button;
+  }
+
+  function updateInsights(summaries) {
+    const ranking = rankHours(summaries);
+    insights.hidden = !ranking;
+    if (!ranking) return null;
+
+    const { busiest, quietest, eligible, requiredDays, tied } = ranking;
+    updateInsight(busy, busiest, requiredDays >= 2 ? "Busiest hour" : "Busiest recorded hour", "No occupied time in the compared hours");
+    updateInsight(quiet, quietest, requiredDays >= 2 ? "Quietest hour" : "Quietest recorded hour",
+      eligible < 2 ? "More hours are needed for a comparison" : "No available time in the compared hours");
+    const units = selectedDesk ? "minutes" : "desk-minutes";
+    const coverage = requiredDays >= 2 ? `Compares hours with at least 15 monitored ${units} on each of two days.`
+      : requiredDays === 1 ? `Compares hours with at least 15 monitored ${units} on one day. More days will help show a pattern.`
+        : "Only short observations are available. The results describe the time recorded so far.";
+    const message = tied ? `${coverage} The compared hours have the same occupancy rate.` : coverage;
+    if (insightNote.textContent !== message) insightNote.textContent = message;
+    insightNote.hidden = false;
+    return busiest?.button ?? quietest?.button;
+  }
+
   function buildTable(days, hours) {
     const hourHeading = columns.firstElementChild;
     const headings = days.map(({ date }) => {
@@ -177,7 +265,12 @@ export function createWeekComparison({ loadWeek, duration, formatRate }) {
       heading.append(name, time);
       return heading;
     });
-    columns.replaceChildren(hourHeading, ...headings);
+    const averageHeading = document.createElement("th");
+    averageHeading.className = "week-average";
+    averageHeading.scope = "col";
+    averageHeading.textContent = "Week avg";
+    averageHeading.title = "Occupancy across the week, weighted by monitored time";
+    columns.replaceChildren(hourHeading, ...headings, averageHeading);
 
     rows.replaceChildren(...hours.map(hour => {
       const row = document.createElement("tr");
@@ -185,7 +278,7 @@ export function createWeekComparison({ loadWeek, duration, formatRate }) {
       heading.scope = "row";
       heading.textContent = hour;
       row.append(heading);
-      for (const { date } of days) {
+      for (const { date } of [...days, { date: "average" }]) {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "week-cell";
@@ -193,7 +286,12 @@ export function createWeekComparison({ loadWeek, duration, formatRate }) {
         button.dataset.hour = hour;
         button.tabIndex = -1;
         button.setAttribute("aria-pressed", "false");
-        row.insertCell().append(button);
+        const cell = row.insertCell();
+        if (date === "average") {
+          button.dataset.average = "true";
+          cell.className = "week-average";
+        }
+        cell.append(button);
       }
       return row;
     }));
@@ -232,7 +330,7 @@ export function createWeekComparison({ loadWeek, duration, formatRate }) {
     const clockLabels = new Set(clockHours);
     days.forEach(day => day.hours.forEach(hour => clockLabels.add(hour.label.slice(0, 5))));
     dayTotals.forEach(totals => totals.forEach((_, hour) => clockLabels.add(hour)));
-    const hours = Array.from(clockLabels).sort();
+    const hours = visibleHours(clockLabels, dayTotals, hoursFilter.value);
     const tableKey = hours.join(",");
     const selection = resetSelection ? undefined : selected?.dataset;
     const restoreFocus = selected === document.activeElement;
@@ -244,6 +342,7 @@ export function createWeekComparison({ loadWeek, duration, formatRate }) {
     }
     status.hidden = true;
     view.hidden = false;
+    hoursFilter.disabled = false;
     upcomingKey.hidden = !readings.some(day => day.upcoming);
     unavailableKey.hidden = !unavailableDays;
     deskCoverage.hidden = !unavailableDays;
@@ -253,18 +352,15 @@ export function createWeekComparison({ loadWeek, duration, formatRate }) {
     }
 
     const dates = days.map(({ date }) => longDate.format(dateOf(date)));
-    let busiest;
-    let fallback;
     let preserved;
-    hours.forEach((hour, rowIndex) => {
-      let usedDays = 0;
-      let occupiedTime = 0;
-      let bestCell;
+    const summaries = hours.map((hour, rowIndex) => {
+      const summary = { hour, observedDays: 0, coveredDays: 0, occupied: 0, observed: 0 };
+      const row = rows.rows[rowIndex];
 
       days.forEach((day, column) => {
         const { upcoming, unavailable, recorded, listed } = readings[column];
         const { occupied, observed } = dayTotals[column].get(hour) ?? { occupied: 0, observed: 0 };
-        const button = rows.rows[rowIndex].cells[column + 1].firstElementChild;
+        const button = row.cells[column + 1].firstElementChild;
         const share = observed ? formatRate(occupied, observed) : "—";
         const timezone = day.timezone && day.timezone !== snapshot.timezone ? ` (${day.timezone})` : "";
         const prefix = `${dates[column]} · ${hour}${timezone}${selectedDesk ? ` · ${selectedDeskName}` : ""}`;
@@ -273,45 +369,32 @@ export function createWeekComparison({ loadWeek, duration, formatRate }) {
         const description = observed
           ? `${prefix} · ${share} occupied · ${duration(occupied)} occupied / ${duration(observed)} monitored`
           : `${prefix} · ${emptyLabel}`;
-        if (button.textContent !== share) button.textContent = share;
-        if (button.title !== description) {
-          button.title = description;
-          button.setAttribute("aria-label", description);
-        }
-        button.dataset.level = level(occupied, observed);
+        updateCell(button, share, description, occupied, observed);
         button.dataset.upcoming = String(upcoming);
         button.dataset.unavailable = String(unavailable);
-        if (observed) {
-          const cell = { button, date: day.date, hour, occupied, observed };
-          if (!bestCell || occupied > bestCell.occupied || (occupied === bestCell.occupied && observed > bestCell.observed)) bestCell = cell;
-          if (!fallback || occupied > fallback.occupied || (occupied === fallback.occupied && observed > fallback.observed)) fallback = cell;
-        }
-        occupiedTime += occupied;
-        if (occupied) usedDays += 1;
+        summary.observed += observed;
+        summary.occupied += occupied;
+        if (observed) summary.observedDays += 1;
+        if (observed >= minimumMonitoredSeconds) summary.coveredDays += 1;
         if (selection?.date === day.date && selection.hour === hour) preserved = button;
       });
 
-      if (usedDays >= 2 && (!busiest || occupiedTime > busiest.occupiedTime)) {
-        busiest = { hour, usedDays, occupiedTime, button: bestCell.button };
-      }
+      const { occupied, observed, observedDays } = summary;
+      const average = row.lastElementChild.firstElementChild;
+      const share = observed ? formatRate(occupied, observed) : "—";
+      const prefix = `Week average · ${hour}${selectedDesk ? ` · ${selectedDeskName}` : ""}`;
+      const description = observed
+        ? `${prefix} · ${share} occupied · ${observedDays} ${observedDays === 1 ? "day" : "days"} · ${duration(occupied)} occupied / ${duration(observed)} monitored`
+        : `${prefix} · No observations`;
+      updateCell(average, share, description, occupied, observed);
+      if (selection?.average && selection.hour === hour) preserved = average;
+      return { ...summary, rate: observed ? occupied / observed : 0, button: average };
     });
 
-    const singlePeak = !busiest && selectedDesk && fallback?.occupied ? fallback : undefined;
-    peakCell = busiest?.button ?? singlePeak?.button;
-    peak.hidden = !peakCell;
-    if (busiest) {
-      const label = selectedDesk ? "Busiest recurring hour" : "Most recurring use";
-      const summary = `${label} · ${busiest.hour} · ${busiest.usedDays} days`;
-      if (peak.textContent !== summary) peak.textContent = summary;
-      peak.title = `Jump to ${busiest.hour} · ${duration(busiest.occupiedTime)} occupied across the week`;
-    } else if (singlePeak) {
-      const summary = `Busiest recorded hour · ${weekday.format(dateOf(singlePeak.date))} ${singlePeak.hour}`;
-      if (peak.textContent !== summary) peak.textContent = summary;
-      peak.title = `Jump to ${singlePeak.button.title}`;
-    }
+    const highlight = updateInsights(summaries);
     const firstColumn = Math.max(0, readings.findIndex(day => day.listed && day.hasBreakdown));
     const firstCell = rows.rows[0].cells[firstColumn + 1].firstElementChild;
-    const active = preserved ?? peakCell ?? fallback?.button ?? firstCell;
+    const active = preserved ?? highlight ?? summaries.find(summary => summary.observed)?.button ?? firstCell;
     select(active);
     if (rebuild && restoreFocus) active.focus({ preventScroll: true });
     if (rebuild || resetSelection) {
@@ -362,12 +445,17 @@ export function createWeekComparison({ loadWeek, duration, formatRate }) {
     selectedDesk = deskFilter.value;
     if (snapshot) render(true);
   });
-  peak.addEventListener("click", () => {
-    if (!peakCell) return;
-    select(peakCell);
-    peakCell.focus({ preventScroll: true });
-    reveal(peakCell, true);
+  hoursFilter.addEventListener("change", () => {
+    if (snapshot) render();
   });
+  for (const card of [busy, quiet]) {
+    card.button.addEventListener("click", () => {
+      if (!card.target) return;
+      select(card.target);
+      card.target.focus({ preventScroll: true });
+      reveal(card.target, true);
+    });
+  }
   rows.addEventListener("click", event => {
     const button = event.target.closest(".week-cell");
     if (button) select(button);

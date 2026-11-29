@@ -63,7 +63,7 @@ Use a Raspberry Pi 4 or 5 with Raspberry Pi OS Desktop for the initial calibrati
 
    Have a volunteer sit in each seat and watch the center dot on the detected person. Click a desk rectangle to select it. Drag inside the rectangle to move it, or drag a white corner to resize it. Press `R` to redraw the selected rectangle by clicking two opposite corners. Keep each rectangle small enough to exclude adjacent seats and walkways.
 
-   Press `A` and click two opposite corners to add a desk. Select a desk and press `N` to rename it or `D` to remove it. Enter the new name in the dialog. If a dialog is unavailable, the terminal prompts for the name. Press `S` to save your edits to `config.json`, then `Q` to close the preview. Rerun calibration after moving the camera or changing its resolution.
+   Press `A`, then click two opposite corners for each desk you want to add. Press `Esc` when you finish adding desks. Select a desk and press `N` to rename it or `D` to remove it. Enter the new name in the dialog. If a dialog is unavailable, the terminal prompts for the name. Press `S` to save your edits to `config.json`, then `Q` to close the preview. Rerun calibration after moving the camera or changing its resolution.
 
 4. Start the monitor. After the confirmation interval, the dashboard will show the estimated desk states and begin accumulating time.
 

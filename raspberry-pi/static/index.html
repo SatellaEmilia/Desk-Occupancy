@@ -157,19 +157,41 @@
           <div class="week-heading">
             <div class="panel-title">
               <h3 id="weekTitle">Weekly comparison</h3>
-              <p>Compare the percentage of monitored desk time occupied at the same hour across seven days.</p>
+              <p>Compare desk use at the same hour across the week.</p>
             </div>
-            <div class="week-controls">
-              <div class="date-control week-date-control" role="group" aria-label="Browse reports by week">
-                <button type="button" class="date-step previous" id="weekPrevious" aria-label="Previous week" disabled></button>
-                <span class="week-range" id="weekRange" aria-live="polite">—</span>
-                <button type="button" class="date-step next" id="weekNext" aria-label="Next week" disabled></button>
-              </div>
-              <label class="week-desk-field">
-                <span>Desk</span>
-                <select id="weekDesk" disabled><option value="">All desks</option></select>
-              </label>
+            <div class="date-control week-date-control" role="group" aria-label="Browse reports by week">
+              <button type="button" class="date-step previous" id="weekPrevious" aria-label="Previous week" disabled></button>
+              <span class="week-range" id="weekRange" aria-live="polite">—</span>
+              <button type="button" class="date-step next" id="weekNext" aria-label="Next week" disabled></button>
             </div>
+          </div>
+          <div class="week-controls">
+            <label class="week-control week-desk-field">
+              <span>Desk</span>
+              <select id="weekDesk" disabled><option value="">All desks</option></select>
+            </label>
+            <label class="week-control week-hours-field">
+              <span>Hours</span>
+              <select id="weekHours">
+                <option value="observed" selected>Recorded hours</option>
+                <option value="all">All 24 hours</option>
+              </select>
+            </label>
+          </div>
+          <div class="week-insights" id="weekInsights" role="group" aria-label="Weekly occupancy highlights" hidden>
+            <div class="week-insight-grid">
+              <button class="week-insight-card week-insight-busy" id="weekBusy" type="button" aria-controls="weekTable">
+                <span class="week-insight-label" id="weekBusyLabel">Busiest hour</span>
+                <span class="week-insight-hour" id="weekBusyHour"></span>
+                <span class="week-insight-detail" id="weekBusyDetail"></span>
+              </button>
+              <button class="week-insight-card week-insight-quiet" id="weekQuiet" type="button" aria-controls="weekTable">
+                <span class="week-insight-label" id="weekQuietLabel">Best time to find a free desk</span>
+                <span class="week-insight-hour" id="weekQuietHour"></span>
+                <span class="week-insight-detail" id="weekQuietDetail"></span>
+              </button>
+            </div>
+            <p class="week-insight-note" id="weekInsightNote" hidden></p>
           </div>
           <p class="week-status" id="weekStatus" role="status">Loading weekly data…</p>
           <p class="week-desk-coverage" id="weekDeskCoverage" role="status" hidden></p>
@@ -187,9 +209,8 @@
                   Low to high occupancy
                 </li>
               </ul>
-              <button class="chart-peak week-peak" id="weekPeak" type="button" hidden></button>
             </div>
-            <p class="week-hint" id="weekHint">Scroll to explore the week.<span class="visually-hidden"> Use the arrow keys to move between cells.</span></p>
+            <p class="week-hint" id="weekHint">The weekly average uses all monitored desk time for each hour.<span class="visually-hidden"> Use the arrow keys to move between cells.</span></p>
             <div class="week-scroll">
               <table class="week-table" id="weekTable" aria-labelledby="weekTitle" aria-describedby="weekHint">
                 <thead><tr id="weekColumns"><th scope="col">Hour</th></tr></thead>

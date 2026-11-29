@@ -101,15 +101,15 @@ class ZoneEditor:
 
     @property
     def adding(self) -> bool:
-        return self._draw_mode == "add"
+        return self._draw_mode in ("add", "add_multiple")
 
     @property
     def redrawing(self) -> bool:
         return self._draw_mode is not None
 
-    def begin_add(self):
+    def begin_add(self, *, repeat=False):
         self._drag = None
-        self._draw_mode = "add"
+        self._draw_mode = "add_multiple" if repeat else "add"
         self.redraw_anchor = None
 
     def begin_redraw(self):
@@ -199,6 +199,9 @@ class ZoneEditor:
             number = next(index for index in range(1, len(labels) + 2) if f"desk {index:02}" not in labels)
             self._desks[desk_id] = {"id": desk_id, "label": f"Desk {number:02}", "zone": zone}
             self.selected_id = desk_id
+            if self._draw_mode == "add_multiple":
+                self.redraw_anchor = None
+                return
         else:
             self._desks[self.selected_id]["zone"] = zone
         self.cancel_redraw()

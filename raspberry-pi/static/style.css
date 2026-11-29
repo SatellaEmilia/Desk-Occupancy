@@ -465,9 +465,9 @@ h1 {
 .chart-hour-details dt { color: var(--muted); font-size: .74rem; }
 .chart-hour-details dd { margin: 4px 0 0; color: var(--ink); font-size: .93rem; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 
-.week-panel { --week-hour-width: 64px; --week-day-width: 45px; }
+.week-panel { --week-hour-width: 64px; --week-day-width: 45px; --week-average-width: 70px; }
 .week-heading { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 10px 20px; }
-.week-controls { display: flex; flex-wrap: wrap; align-items: stretch; gap: 7px 10px; max-width: 100%; }
+.week-controls { display: flex; flex-wrap: wrap; align-items: stretch; gap: 7px 14px; margin-top: 12px; }
 .week-date-control { max-width: 100%; }
 .week-date-control .date-step { flex: 0 0 37px; }
 .week-range {
@@ -482,9 +482,8 @@ h1 {
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
-.week-desk-field { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; color: var(--muted); font-size: .79rem; font-weight: 650; }
-.week-desk-field select {
-  flex: 1 1 145px;
+.week-control { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; color: var(--muted); font-size: .79rem; font-weight: 650; }
+.week-control select {
   min-width: 0;
   max-width: min(240px, 100%);
   min-height: 42px;
@@ -497,15 +496,54 @@ h1 {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.week-desk-field select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.week-desk-field select:disabled { color: var(--muted); }
+.week-desk-field select { width: clamp(145px, 22vw, 240px); }
+.week-hours-field select { width: 145px; }
+.week-control select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.week-control select:disabled { color: var(--muted); }
+
+.week-insights { margin-top: 12px; }
+.week-insight-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.week-insight-grid:has(.week-insight-card[hidden]) { grid-template-columns: minmax(0, 1fr); }
+.week-insight-card {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  min-width: 0;
+  min-height: 92px;
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--insight-fill);
+  color: var(--ink);
+  text-align: start;
+  cursor: pointer;
+}
+.week-insight-busy { --insight-fill: #f6eee7; --insight-accent: var(--occupied); }
+.week-insight-quiet { --insight-fill: #edf2e8; --insight-accent: var(--accent-dark); }
+.week-insight-card::after {
+  position: absolute;
+  inset: 15px 14px auto auto;
+  width: 6px;
+  height: 6px;
+  border: solid var(--insight-accent);
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+  content: "";
+}
+.week-insight-card:hover:not(:disabled) { border-color: var(--insight-accent); }
+.week-insight-card:disabled { cursor: default; }
+.week-insight-card:disabled::after { display: none; }
+.week-insight-label { padding-inline-end: 15px; color: var(--insight-accent); font-size: .78rem; font-weight: 670; }
+.week-insight-hour { font-size: clamp(1rem, 2.8vw, 1.32rem); font-weight: 680; font-variant-numeric: tabular-nums; line-height: 1.18; }
+.week-insight-detail, .week-insight-note { color: var(--muted); font-size: .75rem; font-variant-numeric: tabular-nums; line-height: 1.4; overflow-wrap: anywhere; }
+.week-insight-note { margin-top: 8px; }
 .week-status, .week-desk-coverage { margin-top: 12px; color: var(--muted); font-size: .82rem; }
 .week-meta { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 7px 14px; margin-top: 14px; }
 .week-legend { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: .74rem; }
 .week-legend li, .week-scale { display: inline-flex; align-items: center; gap: 5px; }
 .week-scale { gap: 2px; }
 .week-swatch { width: 11px; height: 9px; border-radius: 2px; }
-.week-peak { color: var(--accent-dark); font-size: .78rem; font-weight: 650; font-variant-numeric: tabular-nums; }
 .week-hint { margin-top: 9px; color: var(--muted); font-size: .74rem; }
 
 .week-scroll {
@@ -513,14 +551,15 @@ h1 {
   overflow: auto;
   overscroll-behavior-inline: contain;
   margin-top: 6px;
-  padding: 0 3px 5px;
+  padding-bottom: 5px;
   scroll-padding-block-start: 36px;
   scroll-padding-inline-start: var(--week-hour-width);
+  scroll-padding-inline-end: var(--week-average-width);
   scrollbar-width: thin;
 }
 .week-table {
   width: 100%;
-  min-width: calc(var(--week-hour-width) + 7 * var(--week-day-width));
+  min-width: calc(var(--week-hour-width) + 7 * var(--week-day-width) + var(--week-average-width));
   border-spacing: 0;
   table-layout: fixed;
   font-size: .74rem;
@@ -560,6 +599,17 @@ h1 {
 }
 .week-table thead th:first-child { z-index: 4; }
 .week-table td { padding: 2px; }
+.week-table .week-average {
+  position: sticky;
+  z-index: 2;
+  inset-inline-end: 0;
+  width: var(--week-average-width);
+  padding-inline: 5px 3px;
+  border-inline-start: 1px solid var(--line);
+  background: var(--surface);
+}
+.week-table thead .week-average { z-index: 4; color: var(--accent-dark); }
+.week-average .week-cell { font-weight: 700; }
 .week-cell {
   position: relative;
   display: block;
@@ -617,8 +667,17 @@ h1 {
   .chart-inspector { grid-template-columns: 1fr; }
 }
 
+@media (max-width: 480px) {
+  .week-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .week-control { display: grid; gap: 4px; }
+  .week-control select { width: 100%; max-width: none; }
+  .week-insight-card { padding-inline: 10px; }
+  .week-insight-card::after { inset-inline-end: 10px; }
+  .week-insight-label { min-height: 2.5em; font-size: .73rem; }
+}
+
 @media (max-width: 410px) {
   .live-desk { flex-direction: column; align-items: flex-start; }
   .chart-hour-details { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .week-panel { --week-hour-width: 56px; }
+  .week-panel { --week-hour-width: 56px; --week-average-width: 64px; }
 }

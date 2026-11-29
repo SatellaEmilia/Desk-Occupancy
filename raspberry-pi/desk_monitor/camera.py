@@ -473,11 +473,14 @@ def calibrate(camera: dict, desks: list[dict], *, config_path: str | Path = "con
             frame = source.read_frame()
             height, width = frame.shape[:2]
             editor = ZoneEditor(desks, width, height)
-            cv2.namedWindow(name, cv2.WINDOW_AUTOSIZE)
+            cv2.namedWindow(name, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO | cv2.WINDOW_GUI_NORMAL)
             cv2.imshow(name, frame)
+            scale = min(1, 1280 / width, 720 / height)
+            cv2.resizeWindow(name, max(1, round(width * scale)), max(1, round(height * scale)))
             cv2.setMouseCallback(name, mouse)
             print("Click a desk to select it. Drag inside to move it or drag a white corner to resize it.")
-            print("A add, N rename, R redraw, D remove, S save, Q quit. Use Tab to select the next desk.", flush=True)
+            print("Press A, then click two opposite corners for each desk. Press Esc when done adding.")
+            print("N rename, R redraw, D remove, S save, Q quit. Use Tab to select the next desk.", flush=True)
 
             while True:
                 draft_desks[:] = editor.desks
@@ -514,14 +517,15 @@ def calibrate(camera: dict, desks: list[dict], *, config_path: str | Path = "con
                 hint = status
                 if editor.redrawing:
                     corner = "first" if editor.redraw_anchor is None else "opposite"
-                    action = "New desk" if editor.adding else "Redraw desk"
-                    hint = f"{action}. Click the {corner} corner. Esc cancels."
+                    action = "Add desks" if editor.adding else "Redraw desk"
+                    escape = "Esc finishes adding." if editor.adding else "Esc cancels."
+                    hint = f"{action}. Click the {corner} corner. {escape}"
                 elif not hint and editor.dirty:
                     hint = "Unsaved desk changes."
                 cv2.rectangle(frame, (0, 0), (width - 1, 61 if hint else 42), (24, 24, 24), -1)
-                cv2.putText(frame, "Drag inside to move. Drag a white corner to resize.", (8, 16),
+                cv2.putText(frame, f"Desks: {len(draft_desks)}   Drag inside to move or drag a corner to resize.", (8, 16),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.45, (240, 240, 240), 1)
-                cv2.putText(frame, "A Add   N Rename   R Redraw   D Remove   S Save   Q Quit", (8, 34),
+                cv2.putText(frame, "A Add desks   N Rename   R Redraw   D Remove   S Save   Q Quit", (8, 34),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.45, (240, 240, 240), 1)
                 if hint:
                     cv2.putText(frame, hint, (8, 53), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (240, 240, 240), 1)
@@ -541,10 +545,11 @@ def calibrate(camera: dict, desks: list[dict], *, config_path: str | Path = "con
                             print(f"Could not save desk changes: {error}", file=sys.stderr, flush=True)
                         else:
                             editor.mark_saved()
+                            editor.cancel_redraw()
                             status = "Desk changes saved."
                             print(f"Saved desk changes to {config_path}", flush=True)
                 elif key in (ord("a"), ord("A")):
-                    editor.begin_add()
+                    editor.begin_add(repeat=True)
                     status = ""
                     discard_prompt = False
                 elif key in (ord("n"), ord("N")) and editor.selected_id is not None:
@@ -575,8 +580,9 @@ def calibrate(camera: dict, desks: list[dict], *, config_path: str | Path = "con
                     editor.select_next()
                     status = ""
                     discard_prompt = False
-                elif key == 27 and editor.cancel_redraw():
-                    status = "Drawing canceled."
+                elif key == 27 and editor.redrawing:
+                    status = "Finished adding desks." if editor.adding else "Drawing canceled."
+                    editor.cancel_redraw()
                 elif key in (27, ord("q"), ord("Q")):
                     if not editor.dirty:
                         break
