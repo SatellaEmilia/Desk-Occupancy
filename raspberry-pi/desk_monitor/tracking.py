@@ -3,7 +3,8 @@
 import os
 import sys
 from contextlib import suppress
-from math import hypot, isfinite
+from itertools import combinations, product
+from math import dist, hypot, isfinite
 from pathlib import Path
 from statistics import median
 
@@ -12,6 +13,8 @@ from .faces import FaceAnalyzer
 
 
 DEFAULT_MODELS = {"pose": "models/yolo11n-pose.pt", "world": "models/yolov8s-worldv2.pt"}
+PREVIEW_MAX_WIDTH = 960
+PREVIEW_MAX_HEIGHT = 540
 PERSON_COLOR = (90, 255, 35)
 FACE_COLOR = (255, 230, 85)
 SKELETON = (
@@ -22,6 +25,46 @@ SKELETON = (
 )
 FACE_JOINTS = range(5)
 TORSO_JOINTS = (5, 6, 11, 12)
+HEAD_POSE_PAIRS = (*combinations(FACE_JOINTS, 2), *product(FACE_JOINTS, (5, 6)))
+TORSO_POSE_PAIRS = ((5, 6), (5, 11), (6, 12))
+
+
+def _has_clipped_leg_pose(keypoints, box, image_width):
+    left, top, right, bottom = box
+    # At a side edge, a person can have a visible leg while their upper body is out of frame.
+    if min(left, image_width - right) > 2 or right - left > 0.5 * (bottom - top):
+        return False
+
+    for hip, knee, ankle in ((11, 13, 15), (12, 14, 16)):
+        hip_x, hip_y, hip_confidence = keypoints[hip]
+        knee_x, knee_y, knee_confidence = keypoints[knee]
+        ankle_x, ankle_y, ankle_confidence = keypoints[ankle]
+        if (
+            hip_confidence >= 0.34 and knee_confidence >= 0.48 and ankle_confidence >= 0.50
+            and left <= min(hip_x, knee_x, ankle_x) <= max(hip_x, knee_x, ankle_x) <= right
+            and top <= hip_y < knee_y < ankle_y <= bottom
+        ):
+            return True
+    return False
+
+
+def _has_person_pose(keypoints, box, box_confidence, image_width):
+    left, top, right, bottom = box
+    points = {
+        index: (x, y)
+        for index, (x, y, confidence) in enumerate(keypoints)
+        if isfinite(confidence) and confidence >= 0.60 and left <= x <= right and top <= y <= bottom
+    }
+    # A head can confirm a close-up. Without one, weak boxes can invent torso joints on furniture.
+    pairs = HEAD_POSE_PAIRS
+    if box_confidence >= 0.35:
+        pairs += TORSO_POSE_PAIRS
+    separation = max(2, 0.02 * min(right - left, bottom - top))
+    return any(
+        dist(points[first], points[second]) >= separation
+        for first, second in pairs
+        if first in points and second in points
+    ) or _has_clipped_leg_pose(keypoints, box, image_width)
 
 
 def _pose_is_duplicate(first_box, second_box, first_pose, second_pose):
@@ -55,15 +98,23 @@ def _joint_distances(first_pose, second_pose, joints):
     return distances
 
 
-def _filter_duplicate_poses(predictor):
+def _filter_person_poses(predictor):
     for index, result in enumerate(predictor.results):
-        if result.keypoints is None or len(result.boxes) < 2:
+        if result.boxes is None or not len(result.boxes):
+            continue
+        if result.keypoints is None:
+            predictor.results[index] = result[[]]
             continue
         boxes = result.boxes.xyxy.cpu().tolist()
-        scores = result.boxes.conf.cpu().tolist()
         poses = result.keypoints.data.cpu().tolist()
+        scores = result.boxes.conf.cpu().tolist()
+        image_width = result.orig_shape[1]
+        candidates = [
+            i for i, (box, pose, score) in enumerate(zip(boxes, poses, scores))
+            if _has_person_pose(pose, box, score, image_width)
+        ]
         keep = []
-        for candidate in sorted(range(len(boxes)), key=scores.__getitem__, reverse=True):
+        for candidate in sorted(candidates, key=scores.__getitem__, reverse=True):
             if not any(
                 _pose_is_duplicate(boxes[candidate], boxes[other], poses[candidate], poses[other])
                 for other in keep
@@ -87,8 +138,8 @@ class PersonTracker:
             self._model = YOLO(str(model_path), task="pose")
             if self._model.task != "pose":
                 raise ValueError(f"{model_path} is not a YOLO pose model.")
-            # Register before the first track() call so duplicate poses never reach ByteTrack.
-            self._model.add_callback("on_predict_postprocess_end", _filter_duplicate_poses)
+            # Register before the first track() call so ByteTrack receives only validated poses.
+            self._model.add_callback("on_predict_postprocess_end", _filter_person_poses)
         else:
             self._model = YOLOWorld(str(model_path))
         self._image_size = image_size
@@ -250,8 +301,9 @@ def run_preview(
     title = "Person and face tracking"
     with CameraCapture(camera) as capture:
         try:
-            cv2.namedWindow(title, cv2.WINDOW_AUTOSIZE)
+            cv2.namedWindow(title, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO | cv2.WINDOW_GUI_NORMAL)
             print("Press Q or Esc to close the preview.", flush=True)
+            first_frame = True
             while True:
                 frame = capture.read_frame()
                 result = tracker.update(frame)
@@ -261,6 +313,11 @@ def run_preview(
                 if enroll_name is not None:
                     _draw_label(cv2, image, enrollment_message, 8, 37)
                 cv2.imshow(title, image)
+                if first_frame:
+                    height, width = image.shape[:2]
+                    scale = min(1, PREVIEW_MAX_WIDTH / width, PREVIEW_MAX_HEIGHT / height)
+                    cv2.resizeWindow(title, max(1, round(width * scale)), max(1, round(height * scale)))
+                    first_frame = False
                 key = cv2.waitKey(1) & 0xFF
                 if enroll_name is not None and key in (ord("f"), ord("F")):
                     try:

@@ -15,6 +15,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 
 LOGGER = logging.getLogger(__name__)
+REPORT_BODY_LIMIT = 1536 * 1024
 CAMERA_FRAME_LIMIT = 320 * 1024
 CAMERA_UPLOAD_INTERVAL = 2.5
 CAMERA_REQUEST_SECONDS = 15
@@ -51,6 +52,11 @@ def aggregate_report(report):
             {name: desk[name] for name in ("id", "label", "status")}
             for desk in report["live_desks"]
         ]
+    if "desk_hours" in report:
+        aggregate["desk_hours"] = {
+            desk_id: [{name: hour[name] for name in ("label", "occupied_seconds", "observed_seconds")} for hour in hours]
+            for desk_id, hours in report["desk_hours"].items()
+        }
     return aggregate
 
 
@@ -60,8 +66,28 @@ def local_report(port, day=None):
         return aggregate_report(json.load(response))
 
 
+def _json_body(payload):
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def _report_batches(reports):
+    current = reports[0]
+    batch = [current]
+    current_size = len(_json_body({"reports": batch}))
+    size = current_size
+    for historical in reports[1:]:
+        entry_size = 1 + len(_json_body(historical))
+        if size + entry_size > REPORT_BODY_LIMIT:
+            yield batch
+            batch = [current]
+            size = current_size
+        batch.append(historical)
+        size += entry_size
+    yield batch
+
+
 def _publisher_request(endpoint, token, payload, *, camera_preview=False):
-    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    body = _json_body(payload)
     request = Request(endpoint, data=body, headers={
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json",
@@ -212,10 +238,10 @@ def _sync_reports(endpoint, token, port, interval, once, camera):
                 )
                 if historical["today"] == current["today"] and has_history:
                     reports.append(historical)
-            if camera is None:
-                send_reports(endpoint, token, reports)
-            else:
-                camera.set_requested(send_reports(endpoint, token, reports, camera_preview=True))
+            for batch in _report_batches(reports):
+                requested = send_reports(endpoint, token, batch, camera_preview=camera is not None)
+                if camera is not None:
+                    camera.set_requested(requested)
             if last_day is None or failures:
                 LOGGER.info("Hosted dashboard sync active")
             last_day = today

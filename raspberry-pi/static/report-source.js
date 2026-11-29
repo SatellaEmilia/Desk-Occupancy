@@ -1,15 +1,23 @@
 const requestTimeoutMs = 5000;
 
+async function loadReport(path, signal) {
+  const response = await fetch(path, {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(requestTimeoutMs)]),
+    cache: "no-store",
+  });
+  if (response.headers.get("X-Desk-Login-Required") === "1") window.location.replace("/");
+  if (!response.ok) throw new Error(`Report request failed with ${response.status}`);
+  return response.json();
+}
+
 const serverSource = {
-  async loadDay(date, signal) {
+  loadDay(date, signal) {
     const query = date ? `?date=${encodeURIComponent(date)}` : "";
-    const response = await fetch(`/api/day${query}`, {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(requestTimeoutMs)]),
-      cache: "no-store",
-    });
-    if (response.headers.get("X-Desk-Login-Required") === "1") window.location.replace("/");
-    if (!response.ok) throw new Error(`Report request failed with ${response.status}`);
-    return response.json();
+    return loadReport(`/api/day${query}`, signal);
+  },
+
+  loadWeek(start, signal) {
+    return loadReport(`/api/week?start=${encodeURIComponent(start)}`, signal);
   },
 
   async setPaused(paused) {

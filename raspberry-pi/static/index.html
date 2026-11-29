@@ -107,23 +107,96 @@
 
       <div class="detail-grid">
         <section class="panel chart-panel" aria-labelledby="chartTitle">
-          <div class="panel-title">
-            <h3 id="chartTitle">Occupancy by hour</h3>
-            <p>Percentage of monitored time that desks were occupied</p>
+          <div class="chart-heading">
+            <div class="panel-title">
+              <h3 id="chartTitle">Occupancy by hour</h3>
+              <p id="chartDescription">Minutes of occupied and available time, added across all monitored desks.</p>
+            </div>
+            <fieldset class="chart-mode" id="chartMode">
+              <legend class="visually-hidden">Chart measure</legend>
+              <label><input type="radio" name="chartMode" value="time" checked><span>Desk time</span></label>
+              <label><input type="radio" name="chartMode" value="rate"><span>Occupancy rate</span></label>
+            </fieldset>
           </div>
           <div class="chart" id="chart" hidden>
-            <div class="chart-grid" aria-hidden="true">
-              <span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0%</span>
+            <div class="chart-axis" id="chartAxis" aria-hidden="true">
+              <span></span><span></span><span></span><span></span><span></span>
             </div>
-            <div class="chart-columns" id="chartColumns" role="group" aria-label="Chart hours. Use the arrow keys to move between hours."></div>
+            <div class="chart-scroll" id="chartScroll">
+              <div class="chart-plot">
+                <div class="chart-grid" aria-hidden="true">
+                  <span></span><span></span><span></span><span></span><span></span>
+                </div>
+                <div class="chart-columns" id="chartColumns" role="group" aria-label="Chart hours. Use the arrow keys to move between hours."></div>
+              </div>
+            </div>
           </div>
           <p class="empty" id="chartEmpty">Loading hourly data…</p>
           <div class="chart-footer" id="chartFooter" hidden>
-            <div class="legend" aria-label="Chart legend">
-              <span><i class="key" aria-hidden="true"></i> Occupancy</span>
-              <span><i class="key no-data" aria-hidden="true"></i> No data</span>
+            <div class="chart-meta">
+              <ul class="legend" aria-label="Chart legend">
+                <li><i class="key" aria-hidden="true"></i>Occupied</li>
+                <li id="chartAvailableKey"><i class="key available" aria-hidden="true"></i>Available</li>
+                <li><i class="key no-data" aria-hidden="true"></i>No observations</li>
+              </ul>
+              <button class="chart-peak" id="chartPeak" type="button" hidden></button>
             </div>
-            <p class="chart-readout" id="chartReadout" aria-live="polite">Select an hour for details</p>
+            <div class="chart-inspector">
+              <p class="chart-readout" id="chartReadout" aria-live="polite" aria-atomic="true">Select an hour for details</p>
+              <dl class="chart-hour-details" id="chartHourDetails" hidden>
+                <div><dt>Occupied</dt><dd id="hourOccupied">—</dd></div>
+                <div><dt>Available</dt><dd id="hourAvailable">—</dd></div>
+                <div><dt>Monitored</dt><dd id="hourMonitored">—</dd></div>
+                <div><dt>Occupancy rate</dt><dd id="hourRate">—</dd></div>
+              </dl>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel week-panel" id="weekPanel" aria-labelledby="weekTitle" hidden>
+          <div class="week-heading">
+            <div class="panel-title">
+              <h3 id="weekTitle">Weekly comparison</h3>
+              <p>Compare the percentage of monitored desk time occupied at the same hour across seven days.</p>
+            </div>
+            <div class="week-controls">
+              <div class="date-control week-date-control" role="group" aria-label="Browse reports by week">
+                <button type="button" class="date-step previous" id="weekPrevious" aria-label="Previous week" disabled></button>
+                <span class="week-range" id="weekRange" aria-live="polite">—</span>
+                <button type="button" class="date-step next" id="weekNext" aria-label="Next week" disabled></button>
+              </div>
+              <label class="week-desk-field">
+                <span>Desk</span>
+                <select id="weekDesk" disabled><option value="">All desks</option></select>
+              </label>
+            </div>
+          </div>
+          <p class="week-status" id="weekStatus" role="status">Loading weekly data…</p>
+          <p class="week-desk-coverage" id="weekDeskCoverage" role="status" hidden></p>
+          <div id="weekView" hidden>
+            <div class="week-meta">
+              <ul class="week-legend" id="weekLegend" aria-label="Weekly occupancy legend">
+                <li><i class="week-swatch" data-level="none" aria-hidden="true"></i>No observations</li>
+                <li id="weekUpcomingKey" hidden><i class="week-swatch" data-upcoming="true" aria-hidden="true"></i>Upcoming</li>
+                <li id="weekUnavailableKey" hidden><i class="week-swatch" data-unavailable="true" aria-hidden="true"></i>No desk breakdown</li>
+                <li><i class="week-swatch" data-level="zero" aria-hidden="true"></i>0%</li>
+                <li>
+                  <span class="week-scale" aria-hidden="true">
+                    <i class="week-swatch" data-level="low"></i><i class="week-swatch" data-level="medium"></i><i class="week-swatch" data-level="high"></i>
+                  </span>
+                  Low to high occupancy
+                </li>
+              </ul>
+              <button class="chart-peak week-peak" id="weekPeak" type="button" hidden></button>
+            </div>
+            <p class="week-hint" id="weekHint">Scroll to explore the week.<span class="visually-hidden"> Use the arrow keys to move between cells.</span></p>
+            <div class="week-scroll">
+              <table class="week-table" id="weekTable" aria-labelledby="weekTitle" aria-describedby="weekHint">
+                <thead><tr id="weekColumns"><th scope="col">Hour</th></tr></thead>
+                <tbody id="weekRows"></tbody>
+              </table>
+            </div>
+            <p class="week-readout" id="weekReadout" aria-live="polite" aria-atomic="true">Select an hour for details.</p>
           </div>
         </section>
 

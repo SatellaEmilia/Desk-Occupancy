@@ -2,9 +2,12 @@ const DAY_MS = 86400000;
 const FRESH_MS = 90000;
 const HISTORY_TTL_SECONDS = 31 * 24 * 60 * 60;
 const MAX_REPORTS = 8;
-const MAX_BODY_BYTES = 256 * 1024;
+const MAX_BODY_BYTES = 1536 * 1024;
 const MAX_DESKS = 128;
 const MAX_DAILY_DESKS = 256;
+const MAX_DAILY_HOURS = 26;
+const DURATION_TOLERANCE = 0.001;
+const DURATION_FIELDS = ["occupied_seconds", "observed_seconds"];
 const SOURCE_STATES = new Set(["starting", "calibrating", "online", "offline"]);
 const DESK_STATES = new Set(["occupied", "vacant", "unknown"]);
 const DAY_KEY_PREFIX = "desk-occupancy:v1:day:";
@@ -60,6 +63,18 @@ function durations(item, limit) {
   return { occupied_seconds, observed_seconds };
 }
 
+function emptyDurations() {
+  return { occupied_seconds: 0, observed_seconds: 0 };
+}
+
+function durationsMatch(first, second, tolerance = DURATION_TOLERANCE) {
+  return DURATION_FIELDS.every(field => Math.abs(first[field] - second[field]) < tolerance);
+}
+
+function addDurations(total, part) {
+  for (const field of DURATION_FIELDS) total[field] += part[field];
+}
+
 function readDesks(items, includeDurations) {
   const limit = includeDurations ? MAX_DAILY_DESKS : MAX_DESKS;
   requireReport(Array.isArray(items) && items.length <= limit, "Invalid desk list");
@@ -76,6 +91,40 @@ function readDesks(items, includeDurations) {
     const identity = { id, label, status };
     return includeDurations ? { ...identity, ...durations(desk, 26 * 3600) } : identity;
   });
+}
+
+function readDeskHours(detail, desks, hours) {
+  requireReport(record(detail), "Invalid hourly desk details");
+  const deskById = new Map(desks.map(desk => [desk.id, desk]));
+  const totalsByHour = new Map(hours.map(hour => [hour.label, emptyDurations()]));
+  const entries = Object.entries(detail);
+  requireReport(entries.length <= desks.length, "Too many hourly desk entries");
+
+  const deskHours = new Map();
+  for (const [id, items] of entries) {
+    requireReport(deskById.has(id) && Array.isArray(items) && items.length <= hours.length,
+      "Invalid hourly desk entries");
+    const deskTotal = emptyDurations();
+    const labels = new Set();
+    const observed = items.map(item => {
+      requireReport(record(item) && totalsByHour.has(item.label) && !labels.has(item.label),
+        "Invalid or duplicate hour in desk details");
+      const duration = durations(item, 3600);
+      requireReport(duration.observed_seconds > 0, "Unobserved hours must be omitted from desk details");
+      labels.add(item.label);
+      addDurations(deskTotal, duration);
+      addDurations(totalsByHour.get(item.label), duration);
+      return { label: item.label, ...duration };
+    });
+    requireReport(durationsMatch(deskTotal, deskById.get(id)), "Desk details and daily desk totals do not agree");
+    if (observed.length) deskHours.set(id, observed);
+  }
+
+  requireReport(desks.every(desk => desk.observed_seconds === 0 || deskHours.has(desk.id)),
+    "Missing hourly details for an observed desk");
+  requireReport(hours.every(hour => durationsMatch(totalsByHour.get(hour.label), hour)),
+    "Desk details and hourly totals do not agree");
+  return Object.fromEntries(deskHours);
 }
 
 function readReport(report, serverNow) {
@@ -109,7 +158,7 @@ function readReport(report, serverNow) {
   const live_desks = Object.hasOwn(report, "live_desks") ? readDesks(report.live_desks, false) : undefined;
   requireReport(live_desks !== undefined || desks.length <= MAX_DESKS, "Invalid desk list");
 
-  requireReport(Array.isArray(report.hours) && report.hours.length >= 22 && report.hours.length <= 26,
+  requireReport(Array.isArray(report.hours) && report.hours.length >= 22 && report.hours.length <= MAX_DAILY_HOURS,
     "Invalid hourly report length");
   const hourLabels = new Set();
   const hours = report.hours.map(hour => {
@@ -120,14 +169,16 @@ function readReport(report, serverNow) {
     hourLabels.add(label);
     return { label, ...durations(hour, desks.length * 3600) };
   });
-  for (const field of ["occupied_seconds", "observed_seconds"]) {
+  for (const field of DURATION_FIELDS) {
     const deskTotal = desks.reduce((sum, desk) => sum + desk[field], 0);
     const hourTotal = hours.reduce((sum, hour) => sum + hour[field], 0);
-    requireReport(Math.abs(deskTotal - hourTotal) < 0.001, "Desk and hourly totals do not agree");
+    requireReport(Math.abs(deskTotal - hourTotal) < DURATION_TOLERANCE, "Desk and hourly totals do not agree");
   }
 
+  const desk_hours = Object.hasOwn(report, "desk_hours") ? readDeskHours(report.desk_hours, desks, hours) : undefined;
+
   return { date, today, timezone, source_status, last_reading_at, mode: "camera", demo_paused: false, desks, hours,
-    ...(live_desks !== undefined && { live_desks }) };
+    ...(live_desks !== undefined && { live_desks }), ...(desk_hours !== undefined && { desk_hours }) };
 }
 
 function parseReports(body, now = Date.now()) {
@@ -192,6 +243,26 @@ function preservesDurations(previous, incoming) {
   return incoming.occupied_seconds >= previous.occupied_seconds && incomingVacant + 0.0000001 >= previousVacant;
 }
 
+function preservesDeskHours(previous, incoming) {
+  return Object.entries(previous).every(([id, hours]) => {
+    if (!Object.hasOwn(incoming, id)) return false;
+    const incomingHours = new Map(incoming[id].map(hour => [hour.label, hour]));
+    return hours.every(hour => {
+      const update = incomingHours.get(hour.label);
+      return update && preservesDurations(hour, update);
+    });
+  });
+}
+
+function matchingObservedTotals(previous, incoming, key) {
+  const observed = previous.filter(item => item.observed_seconds > 0);
+  const incomingByKey = new Map(incoming.filter(item => item.observed_seconds > 0).map(item => [item[key], item]));
+  return observed.length === incomingByKey.size && observed.every(item => {
+    const update = incomingByKey.get(item[key]);
+    return update && durationsMatch(item, update, 0.0000001);
+  });
+}
+
 function archiveReport(stored, report, current) {
   const { live_desks, ...incoming } = report;
   if (stored === null) return incoming;
@@ -208,9 +279,19 @@ function archiveReport(stored, report, current) {
     const update = incomingHours.get(hour.label);
     return !update || !preservesDurations(hour, update);
   })) return stored;
+
+  const storedDetails = stored.desk_hours;
+  const incomingDetails = incoming.desk_hours;
+  if (storedDetails !== undefined && incomingDetails !== undefined
+    && !preservesDeskHours(storedDetails, incomingDetails)) return stored;
+
+  const detailsChanged = (storedDetails === undefined) !== (incomingDetails === undefined);
+  const sameTotals = detailsChanged && matchingObservedTotals(stored.desks, incoming.desks, "id")
+    && matchingObservedTotals(stored.hours, incoming.hours, "label");
+  const addsDetails = sameTotals && incomingDetails !== undefined;
   const observedSeconds = hours => hours.reduce((total, hour) => total + hour.observed_seconds, 0);
   const hasMoreObservations = observedSeconds(incoming.hours) > observedSeconds(stored.hours) + 0.0000001;
-  if (!current && !hasMoreObservations && live_desks === undefined) return stored;
+  if (!current && !hasMoreObservations && live_desks === undefined && !addsDetails) return stored;
 
   // Preserve names already observed in historical snapshots, including during legacy publisher backfill.
   const desks = stored.desks.map(desk => {
@@ -223,9 +304,12 @@ function archiveReport(stored, report, current) {
   if (desks.length + additions.length > MAX_DAILY_DESKS) return stored;
   if (!current && !hasMoreObservations) {
     const unobserved = additions.filter(desk => desk.observed_seconds === 0);
-    return unobserved.length ? { ...stored, desks: [...stored.desks, ...unobserved] } : stored;
+    if (!unobserved.length && !addsDetails) return stored;
+    return { ...stored, desks: [...stored.desks, ...unobserved], ...(addsDetails && { desk_hours: incomingDetails }) };
   }
-  return { ...incoming, desks: [...desks, ...additions] };
+
+  const desk_hours = incomingDetails ?? (sameTotals ? storedDetails : undefined);
+  return { ...incoming, desks: [...desks, ...additions], ...(desk_hours !== undefined && { desk_hours }) };
 }
 
 function toLiveDesks(report) {
@@ -252,9 +336,9 @@ async function saveReports(reports, now = Date.now()) {
     const archive = nextDays[snapshotDay];
     let snapshotValue = "";
     if (advancesLatest || archive?.changed) {
-      const { desks, hours } = archive.archived;
+      const { desks, hours, desk_hours } = archive.archived;
       const live_desks = toLiveDesks(snapshot.report);
-      snapshotValue = JSON.stringify({ ...snapshot, report: { ...snapshot.report, desks, hours, live_desks } });
+      snapshotValue = JSON.stringify({ ...snapshot, report: { ...snapshot.report, desks, hours, desk_hours, live_desks } });
     }
     const previousValues = [latestValue, ...dayValues].map(value => value ?? "");
     const nextValues = [snapshotValue, ...nextDays.map(({ archived, changed }) => changed ? JSON.stringify(archived) : "")];
@@ -292,7 +376,29 @@ async function getReport(requestedDay, now = Date.now()) {
   const desks = (history?.desks ?? []).map(desk => ({ ...desk, status: statusByDesk.get(desk.id) ?? "unknown" }));
 
   return { date, today, timezone: history?.timezone ?? timezone, mode: "camera", source_status, demo_paused: false,
-    last_reading_at: live?.last_reading_at ?? null, desks, live_desks, hours: history?.hours ?? [] };
+    last_reading_at: live?.last_reading_at ?? null, desks, live_desks, hours: history?.hours ?? [],
+    ...(history?.desk_hours !== undefined && { desk_hours: history.desk_hours }) };
+}
+
+async function getWeekReport(start, now = Date.now()) {
+  requireReport(isDay(start), "Use a Monday in YYYY-MM-DD format");
+  const startTime = Date.parse(`${start}T00:00:00Z`);
+  requireReport(new Date(startTime).getUTCDay() === 1, "Choose a Monday as the start of the week");
+  const dates = Array.from({ length: 7 }, (_, index) => new Date(startTime + index * DAY_MS).toISOString().slice(0, 10));
+  const [latestValue, ...historyValues] = await redis(["MGET", LATEST_KEY, ...dates.map(date => DAY_KEY_PREFIX + date)]);
+  const live = latestValue === null ? null : JSON.parse(latestValue).report;
+  const timezone = live?.timezone ?? (process.env.DESK_TIMEZONE || "Asia/Bangkok");
+  const today = dayInZone(timezone, now);
+  requireReport(start <= today, "Choose the current week or an earlier week");
+  const days = dates.map((date, index) => {
+    if (date > today) return { date, timezone, hours: [], desks: [] };
+    const stored = historyValues[index];
+    const history = stored === null ? (live?.date === date ? live : null) : JSON.parse(stored);
+    const desks = (history?.desks ?? []).map(({ id, label }) => ({ id, label }));
+    return { date, timezone: history?.timezone ?? timezone, hours: history?.hours ?? [], desks,
+      ...(history?.desk_hours !== undefined && { desk_hours: history.desk_hours }) };
+  });
+  return { start, today, timezone, days };
 }
 
 function toCsv(report) {
@@ -308,4 +414,4 @@ function toCsv(report) {
   return "\uFEFF" + rows.map(row => row.map(quoted).join(",")).join("\r\n") + "\r\n";
 }
 
-module.exports = { getReport, InvalidReport, MAX_BODY_BYTES, parseReports, redisRequest, saveReports, toCsv };
+module.exports = { getReport, getWeekReport, InvalidReport, MAX_BODY_BYTES, parseReports, redisRequest, saveReports, toCsv };

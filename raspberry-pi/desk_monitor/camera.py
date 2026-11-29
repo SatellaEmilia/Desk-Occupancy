@@ -223,11 +223,14 @@ class CameraCapture:
             raise RuntimeError("Install python3-picamera2 and run with Raspberry Pi OS system Python.") from error
 
         self._capture = Picamera2(index)
+        sensor = self._config.get("sensor")
+        sensor_options = {"sensor": sensor} if sensor is not None else {}
         # Picamera2 packs RGB888 as B, G, R in Python, matching OpenCV.
         config = self._capture.create_video_configuration(
             main={"size": size, "format": "RGB888"},
             buffer_count=2,
             queue=False,
+            **sensor_options,
         )
         self._capture.configure(config)
         if "AfMode" in self._capture.camera_controls:

@@ -53,6 +53,8 @@ Use a Raspberry Pi 4 or 5 with Raspberry Pi OS Desktop for the initial calibrati
 
    The example uses `Asia/Bangkok` to determine when a reporting day starts. Set `camera.backend` to `usb` for a webcam. Change `camera.device` if the camera index is different from `0`.
 
+   On Camera Module 3, a 1280×720 preview can use a cropped sensor mode. Add `"sensor": {"output_size": [2304, 1296], "bit_depth": 10}` inside `camera` in `config.json` to use the full field of view at the same preview resolution. Recalibrate the desk zones after changing the sensor mode.
+
 3. Calibrate on the Pi desktop with the monitor stopped.
 
    ```bash

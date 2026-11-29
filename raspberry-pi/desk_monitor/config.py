@@ -101,6 +101,17 @@ def load_config(path, *, allow_empty_desks=False):
             raise ValueError("camera.url_env must be an environment variable name")
     for key, default, minimum, maximum in (("device", 0, 0, 99), ("width", 640, 2, 4096), ("height", 480, 2, 4096)):
         camera[key] = number(camera.get(key, default), f"camera.{key}", minimum, maximum, integer=True)
+    if "sensor" in camera:
+        sensor = camera["sensor"]
+        if not isinstance(sensor, dict):
+            raise ValueError("camera.sensor must be an object")
+        size = sensor.get("output_size")
+        if not isinstance(size, list) or len(size) != 2:
+            raise ValueError("camera.sensor.output_size must contain a width and height")
+        camera["sensor"] = {
+            "output_size": tuple(number(value, "camera.sensor.output_size", 2, 16384, integer=True) for value in size),
+            "bit_depth": number(sensor.get("bit_depth"), "camera.sensor.bit_depth", 8, 16, integer=True),
+        }
     camera["confidence"] = number(camera.get("confidence", 0.5), "camera.confidence", 0, 1)
     for key, default in (("model", "models/mobilenet_iter_73000.caffemodel"), ("model_config", "models/deploy.prototxt")):
         camera[key] = str(path.parent / nonempty_string(camera.get(key, default), f"camera.{key}"))

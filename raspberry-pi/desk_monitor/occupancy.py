@@ -127,14 +127,21 @@ class OccupancyStore:
     def report(self, day, desk_statuses):
         start_ms, end_ms = day_bounds(day, self.zone)
         hours = {stamp: [0, 0] for stamp in range(start_ms, end_ms, HOUR_MS)}
+        local_hours = {stamp: datetime.fromtimestamp(stamp / 1000, self.zone) for stamp in hours}
+        hour_labels = {stamp: hour.strftime("%H:%M") for stamp, hour in local_hours.items()}
+        clock_counts = Counter(hour_labels.values())
+        for stamp, label in hour_labels.items():
+            if clock_counts[label] > 1:
+                hour_labels[stamp] = f"{label} {local_hours[stamp]:%Z}"
         day_stamp = day.isoformat()
         labels = dict(self.connection.execute("""
             SELECT desk_id, label FROM daily_desks WHERE day = ? ORDER BY rowid
         """, (day_stamp,)))
         totals = {desk_id: [0, 0] for desk_id in labels}
+        desk_hours = {}
         for desk_id, hour_stamp, occupied_ms, observed_ms in self.connection.execute("""
             SELECT desk_id, hour_start_ms, occupied_ms, observed_ms
-            FROM hourly_occupancy WHERE day = ?
+            FROM hourly_occupancy WHERE day = ? ORDER BY hour_start_ms
         """, (day_stamp,)):
             desk_total = totals.setdefault(desk_id, [0, 0])
             desk_total[0] += occupied_ms
@@ -142,16 +149,16 @@ class OccupancyStore:
             if hour_stamp in hours:
                 hours[hour_stamp][0] += occupied_ms
                 hours[hour_stamp][1] += observed_ms
+                if observed_ms:
+                    desk_hours.setdefault(desk_id, []).append({
+                        "label": hour_labels[hour_stamp],
+                        "occupied_seconds": occupied_ms / 1000,
+                        "observed_seconds": observed_ms / 1000,
+                    })
 
-        local_hours = [datetime.fromtimestamp(stamp / 1000, self.zone) for stamp in hours]
-        counts = Counter(hour.strftime("%H:%M") for hour in local_hours)
-        timeline = []
-        for hour, (occupied_ms, observed_ms) in zip(local_hours, hours.values()):
-            label = hour.strftime("%H:%M")
-            if counts[label] > 1:
-                label = hour.strftime("%H:%M %Z")
-            timeline.append({"label": label, "occupied_seconds": occupied_ms / 1000,
-                             "observed_seconds": observed_ms / 1000})
+        timeline = [{"label": hour_labels[stamp], "occupied_seconds": occupied_ms / 1000,
+                     "observed_seconds": observed_ms / 1000}
+                    for stamp, (occupied_ms, observed_ms) in hours.items()]
 
         return {
             "desks": [{"id": desk_id, "label": labels.get(desk_id, desk_id),
@@ -159,4 +166,5 @@ class OccupancyStore:
                        "occupied_seconds": occupied_ms / 1000, "observed_seconds": observed_ms / 1000}
                       for desk_id, (occupied_ms, observed_ms) in totals.items()],
             "hours": timeline,
+            "desk_hours": desk_hours,
         }

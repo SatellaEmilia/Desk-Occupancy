@@ -32,17 +32,28 @@ const occupiedTime = document.getElementById("occupiedTime");
 const monitoredTime = document.getElementById("monitoredTime");
 const occupancyRate = document.getElementById("occupancyRate");
 const chart = document.getElementById("chart");
+const chartDescription = document.getElementById("chartDescription");
 const chartEmpty = document.getElementById("chartEmpty");
+const chartModeControl = document.getElementById("chartMode");
+const chartPeak = document.getElementById("chartPeak");
+const chartAxis = document.getElementById("chartAxis");
+const chartScroll = document.getElementById("chartScroll");
 const chartColumns = document.getElementById("chartColumns");
 const chartFooter = document.getElementById("chartFooter");
+const chartAvailableKey = document.getElementById("chartAvailableKey");
 const chartReadout = document.getElementById("chartReadout");
+const chartHourDetails = document.getElementById("chartHourDetails");
+const hourOccupied = document.getElementById("hourOccupied");
+const hourAvailable = document.getElementById("hourAvailable");
+const hourMonitored = document.getElementById("hourMonitored");
+const hourRate = document.getElementById("hourRate");
 const deskTable = document.getElementById("deskTable");
 const deskRows = document.getElementById("deskRows");
 const deskEmpty = document.getElementById("deskEmpty");
 
-const hiddenChartText = "Select an hour for details";
 const weekdayFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeZone: "UTC" });
 const percentFormatter = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
+const minuteFormatter = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 const deskStatuses = { occupied: "Occupied", vacant: "Available", unknown: "Unknown" };
 const cameraStatuses = {
   starting: "Waiting for camera…",
@@ -69,6 +80,9 @@ let simulatorPending = false;
 let followsToday = true;
 let requestedDate = "";
 let selectedHour = null;
+let peakHour = null;
+let chartMode = chartModeControl.querySelector(":checked")?.value ?? "time";
+let weekComparison;
 let cameraRequest;
 let cameraTimer;
 let cameraImageUrl;
@@ -103,6 +117,8 @@ function clearReport(message) {
   occupancyRate.textContent = "—";
   chart.hidden = true;
   chartFooter.hidden = true;
+  chartModeControl.disabled = true;
+  chartPeak.hidden = true;
   chartEmpty.hidden = false;
   chartEmpty.textContent = message;
   deskTable.hidden = true;
@@ -331,23 +347,44 @@ function setCameraExpanded(expanded) {
 }
 
 function describeHour(hour) {
-  if (!hour.observed_seconds) return `${hour.label} · No data`;
-  const percentage = percentFormatter.format(rate(hour.occupied_seconds, hour.observed_seconds));
-  return `${hour.label} · ${percentage} · ${duration(hour.occupied_seconds)} occupied / ${duration(hour.observed_seconds)} monitored`;
+  if (!hour.observed_seconds) return `${hour.label} · No observations`;
+  const { occupied_seconds: occupied, observed_seconds: observed } = hour;
+  const percentage = percentFormatter.format(rate(occupied, observed));
+  return `${hour.label} · ${duration(occupied)} occupied, ${duration(observed - occupied)} available, ${duration(observed)} monitored · ${percentage} occupied`;
 }
 
-function selectHour(index, focus = false) {
+function setChartText(element, text) {
+  if (element.textContent !== text) element.textContent = text;
+}
+
+function selectHour(index, { focus = false, reveal = false } = {}) {
   const buttons = Array.from(chartColumns.children);
   const selected = buttons[index];
-  if (!selected) return;
+  const hour = report?.hours[index];
+  if (!selected || !hour) return;
 
   selectedHour = index;
   buttons.forEach((button, position) => {
     button.setAttribute("aria-pressed", String(position === index));
     button.tabIndex = position === index ? 0 : -1;
   });
-  if (chartReadout.textContent !== selected.title) chartReadout.textContent = selected.title;
-  if (focus) selected.focus();
+  const { occupied_seconds: occupied, observed_seconds: observed } = hour;
+  setChartText(chartReadout, observed ? `Hour starting ${hour.label}` : `${hour.label} · No observations`);
+  chartHourDetails.hidden = !observed;
+  if (observed) {
+    setChartText(hourOccupied, duration(occupied));
+    setChartText(hourAvailable, duration(observed - occupied));
+    setChartText(hourMonitored, duration(observed));
+    setChartText(hourRate, percentFormatter.format(rate(occupied, observed)));
+  }
+  if (focus) selected.focus({ preventScroll: true });
+  if (reveal || focus) {
+    const viewport = chartScroll.getBoundingClientRect();
+    const bar = selected.getBoundingClientRect();
+    if (bar.left < viewport.left || bar.right > viewport.right) {
+      chartScroll.scrollLeft += (bar.left + bar.right - viewport.left - viewport.right) / 2;
+    }
+  }
 }
 
 function createHourButton(labelText, index) {
@@ -357,8 +394,9 @@ function createHourButton(labelText, index) {
   button.setAttribute("aria-pressed", "false");
   button.addEventListener("click", () => selectHour(index));
 
-  const bar = createElement("span", "bar");
+  const bar = createElement("span", "bar-track");
   bar.setAttribute("aria-hidden", "true");
+  bar.append(createElement("span", "bar-occupied"), createElement("span", "bar-available"));
   const label = createElement("span", "hour-label", labelText.slice(0, 5));
   label.classList.toggle("compact-label", index % 4 !== 0);
   label.classList.toggle("extra-label", index % 8 !== 0);
@@ -367,11 +405,25 @@ function createHourButton(labelText, index) {
   return button;
 }
 
+function axisMinuteStep(hours) {
+  const goal = Math.max(1, ...hours.map(hour => hour.observed_seconds / 240));
+  const magnitude = 10 ** Math.floor(Math.log10(goal));
+  return [1, 2, 2.5, 5, 10].find(step => step * magnitude >= goal) * magnitude;
+}
+
 function renderChart(hours, sameDate) {
-  const hasData = hours.some(hour => hour.observed_seconds > 0);
+  let mostMonitored = null;
+  peakHour = null;
+  hours.forEach((hour, index) => {
+    if (hour.observed_seconds > (hours[mostMonitored]?.observed_seconds ?? 0)) mostMonitored = index;
+    if (hour.occupied_seconds > (hours[peakHour]?.occupied_seconds ?? 0)) peakHour = index;
+  });
+  const hasData = mostMonitored !== null;
   chart.hidden = !hasData;
   chartEmpty.hidden = hasData;
   chartFooter.hidden = !hasData;
+  chartModeControl.disabled = !hasData;
+  chartPeak.hidden = peakHour === null;
   if (!hasData) {
     chartEmpty.textContent = "No hourly observations for this date.";
     chartColumns.replaceChildren();
@@ -379,25 +431,47 @@ function renderChart(hours, sameDate) {
     return;
   }
 
-  if (!sameDate || chartColumns.childElementCount !== hours.length) {
+  const unselected = !sameDate || chartColumns.childElementCount !== hours.length;
+  if (unselected) {
     chartColumns.replaceChildren(...hours.map((hour, index) => createHourButton(hour.label, index)));
     selectedHour = null;
-    chartReadout.textContent = hiddenChartText;
   }
-  chartColumns.style.setProperty("--hour-count", hours.length);
+  chart.style.setProperty("--hour-count", hours.length);
+
+  const timeMode = chartMode === "time";
+  const ticks = timeMode ? axisMinuteStep(hours) : 25;
+  setChartText(chartDescription, timeMode
+    ? "Occupied and available time in desk-minutes, summed across desks."
+    : "Percentage of monitored desk time that was occupied.");
+  chartAvailableKey.hidden = !timeMode;
+  Array.from(chartAxis.children).forEach((tick, index) => {
+    const value = (4 - index) * ticks;
+    setChartText(tick, timeMode ? minuteFormatter.format(value) : `${value}%`);
+  });
+  if (peakHour !== null) {
+    const peak = hours[peakHour];
+    setChartText(chartPeak, `Busiest · ${peak.label}`);
+    chartPeak.title = `Most occupied desk time · ${duration(peak.occupied_seconds)}`;
+  }
 
   hours.forEach((hour, index) => {
     const button = chartColumns.children[index];
-    const bar = button.firstElementChild;
-    const hasObservations = hour.observed_seconds > 0;
-    const height = hasObservations ? rate(hour.occupied_seconds, hour.observed_seconds) * 100 : 0;
-    bar.classList.toggle("no-data", !hasObservations);
-    bar.style.setProperty("--bar-height", `${height}%`);
-    button.title = describeHour(hour);
-    button.setAttribute("aria-label", button.title);
+    const { occupied_seconds: occupied, observed_seconds: observed } = hour;
+    const scale = timeMode ? 4 * ticks * 60 : observed;
+    const occupiedHeight = scale ? rate(occupied, scale) * 100 : 0;
+    const availableHeight = timeMode ? rate(observed - occupied, scale) * 100 : 0;
+    button.style.setProperty("--occupied-height", `${occupiedHeight}%`);
+    button.style.setProperty("--available-height", `${availableHeight}%`);
+    button.dataset.value = !observed ? "empty" : !timeMode && !occupied ? "zero" : "observed";
+    button.dataset.peak = String(index === peakHour);
+    const description = describeHour(hour);
+    if (button.title !== description) {
+      button.title = description;
+      button.setAttribute("aria-label", description);
+    }
   });
 
-  if (selectedHour !== null) selectHour(selectedHour);
+  selectHour(selectedHour ?? peakHour ?? mostMonitored, { reveal: unselected });
 }
 
 function renderDesks(data) {
@@ -448,6 +522,7 @@ function render(data) {
   occupancyRate.textContent = totals.observed ? percentFormatter.format(rate(totals.occupied, totals.observed)) : "—";
   renderChart(data.hours, sameDate);
   renderDesks(data);
+  weekComparison?.update(data);
 }
 
 async function loadDay(date, refresh = false) {
@@ -551,6 +626,11 @@ if (hosted) {
 document.addEventListener("visibilitychange", syncCameraPreview);
 window.addEventListener("pagehide", stopCameraPreview);
 window.addEventListener("pageshow", syncCameraPreview);
+chartModeControl.addEventListener("change", event => {
+  chartMode = event.target.value;
+  if (report) renderChart(report.hours, true);
+});
+chartPeak.addEventListener("click", () => selectHour(peakHour, { focus: true }));
 chartColumns.addEventListener("keydown", event => {
   const buttons = Array.from(chartColumns.children);
   const current = buttons.indexOf(event.target);
@@ -564,9 +644,22 @@ chartColumns.addEventListener("keydown", event => {
   };
   if (!Object.hasOwn(destinations, event.key)) return;
   event.preventDefault();
-  selectHour(destinations[event.key], true);
+  selectHour(destinations[event.key], { focus: true });
 });
 
+if (hosted && document.getElementById("weekPanel")) {
+  import("./week.js").then(({ createWeekComparison }) => {
+    weekComparison = createWeekComparison({
+      loadWeek: source.loadWeek,
+      duration,
+      formatRate: (occupied, monitored) => percentFormatter.format(rate(occupied, monitored)),
+    });
+    if (report) weekComparison.update(report);
+  }).catch(() => {
+    document.getElementById("weekPanel").hidden = false;
+    document.getElementById("weekStatus").textContent = "Couldn’t load the weekly comparison. Reload the dashboard to try again.";
+  });
+}
 loadDay("");
 setInterval(() => {
   if (!request && !simulatorPending && (!hosted || !document.hidden)) {
