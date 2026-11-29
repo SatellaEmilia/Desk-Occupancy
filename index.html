@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>Desk Occupancy</title>
-  <link rel="stylesheet" href="./style.css?v=eec4f00db216">
-  <script src="./app.js?v=eec4f00db216" type="module"></script>
+  <link rel="stylesheet" href="./style.css?v=2d2c55b5fc20">
+  <script src="./app.js?v=2d2c55b5fc20" type="module"></script>
 </head>
 <body>
   <header class="shell page-header">
@@ -18,6 +18,10 @@
       </div>
     </div>
     <button class="simulator-button" id="simulatorButton" type="button" hidden>Pause simulation</button>
+    <form id="dashboardLogout" action="/api/view" method="post" hidden>
+      <input type="hidden" name="action" value="logout">
+      <button class="camera-button" type="submit">Sign out</button>
+    </form>
   </header>
 
   <main class="shell">
@@ -39,6 +43,34 @@
         <h2 id="liveDesksTitle">Desk status</h2>
         <ul class="live-desks" id="liveDesks"></ul>
         <p class="empty" id="liveEmpty">Loading desk status…</p>
+      </div>
+    </section>
+
+    <section class="panel camera-panel" id="cameraPanel" aria-labelledby="cameraTitle" hidden>
+      <div class="camera-heading">
+        <h2 id="cameraTitle">Camera view</h2>
+        <button class="camera-button" id="cameraToggle" type="button" aria-controls="cameraPreview" aria-expanded="false">Show camera</button>
+      </div>
+      <div class="camera-preview" id="cameraPreview" hidden>
+        <form class="camera-access" id="cameraAccessForm" method="post" autocomplete="off" hidden>
+          <label for="cameraAccessKey">Camera access key</label>
+          <div class="camera-access-controls">
+            <input type="password" id="cameraAccessKey" minlength="8" maxlength="128" autocapitalize="none" aria-describedby="cameraAccessNotice" required>
+            <button class="camera-button" type="submit">Unlock camera</button>
+          </div>
+          <p class="camera-access-notice" id="cameraAccessNotice" role="status" hidden></p>
+        </form>
+        <div class="camera-feed" id="cameraFeed" hidden>
+          <div class="camera-stage">
+            <img id="cameraImage" alt="Camera frame with desk zones and person detections" hidden>
+            <p class="camera-status" id="cameraStatus" role="status"></p>
+          </div>
+          <ul class="camera-legend" aria-label="Camera overlays">
+            <li><span class="camera-key person" aria-hidden="true"></span>Person detection</li>
+            <li><span class="camera-key detected" aria-hidden="true"></span>Desk zone with detection</li>
+            <li><span class="camera-key zone" aria-hidden="true"></span>Desk zone without detection</li>
+          </ul>
+        </div>
       </div>
     </section>
 

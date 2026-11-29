@@ -1,4 +1,4 @@
-import { createReportSource } from "./report-source.js?v=eec4f00db216";
+import { createReportSource } from "./report-source.js?v=2d2c55b5fc20";
 
 const reportDate = document.getElementById("reportDate");
 const previousDay = document.getElementById("previousDay");
@@ -18,6 +18,16 @@ const unknownCount = document.getElementById("unknownCount");
 const liveDesks = document.getElementById("liveDesks");
 const liveEmpty = document.getElementById("liveEmpty");
 
+const cameraPanel = document.getElementById("cameraPanel");
+const cameraToggle = document.getElementById("cameraToggle");
+const cameraPreview = document.getElementById("cameraPreview");
+const cameraAccessForm = document.getElementById("cameraAccessForm");
+const cameraAccessInput = document.getElementById("cameraAccessKey");
+const cameraAccessNotice = document.getElementById("cameraAccessNotice");
+const cameraFeed = document.getElementById("cameraFeed");
+const cameraImage = document.getElementById("cameraImage");
+const cameraStatus = document.getElementById("cameraStatus");
+
 const occupiedTime = document.getElementById("occupiedTime");
 const monitoredTime = document.getElementById("monitoredTime");
 const occupancyRate = document.getElementById("occupancyRate");
@@ -34,10 +44,23 @@ const hiddenChartText = "Select an hour for details";
 const weekdayFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeZone: "UTC" });
 const percentFormatter = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
 const deskStatuses = { occupied: "Occupied", vacant: "Available", unknown: "Unknown" };
-const cameraStatuses = { starting: "Waiting for camera…", online: "Camera connected", offline: "Camera offline" };
+const cameraStatuses = {
+  starting: "Waiting for camera…",
+  calibrating: "Set desk zones in the camera preview",
+  online: "Camera connected",
+  offline: "Camera offline",
+};
 const demoStatuses = { starting: "Starting simulation…", online: "Simulated readings", offline: "Simulation reconnecting…" };
-const refreshMilliseconds = 3000;
-const source = await createReportSource(document.documentElement.dataset.source === "demo");
+const sourceMode = document.documentElement.dataset.source;
+const hosted = sourceMode === "hosted";
+const refreshMilliseconds = hosted ? 15000 : 3000;
+const cameraRefreshMilliseconds = hosted ? 2500 : 1000;
+const cameraTimeoutMilliseconds = 4000;
+const cameraKeyFormat = /^[A-Za-z0-9_-]{8,128}$/;
+const cameraKeyHelp = "Use 8–128 letters, numbers, hyphens, or underscores.";
+const cameraKeyStorage = "desk-occupancy-camera-key";
+const cameraRetryMessage = "Too many camera requests. Retrying later…";
+const source = await createReportSource(sourceMode === "demo");
 
 let request;
 let report;
@@ -46,6 +69,11 @@ let simulatorPending = false;
 let followsToday = true;
 let requestedDate = "";
 let selectedHour = null;
+let cameraRequest;
+let cameraTimer;
+let cameraImageUrl;
+let cameraAccessKey = "";
+let cameraRetryAt = 0;
 
 function duration(seconds) {
   if (seconds > 0 && seconds < 1) return "<1s";
@@ -123,7 +151,7 @@ function renderLive(data, connected) {
 
   const counts = { occupied: 0, vacant: 0, unknown: 0 };
   const online = connected && data.source_status === "online";
-  const cards = data.desks.map(desk => {
+  const cards = (data.live_desks ?? data.desks).map(desk => {
     const state = online && Object.hasOwn(deskStatuses, desk.status) ? desk.status : "unknown";
     counts[state] += 1;
     const card = createElement("li", "live-desk");
@@ -139,6 +167,167 @@ function renderLive(data, connected) {
   totalCount.textContent = `of ${cards.length} ${cards.length === 1 ? "desk" : "desks"}`;
   occupiedCount.textContent = counts.occupied;
   unknownCount.textContent = counts.unknown;
+}
+
+function cameraPreviewIsVisible() {
+  return !cameraPanel.hidden && !cameraPreview.hidden && !cameraFeed.hidden && !document.hidden;
+}
+
+function rememberCameraKey(key) {
+  cameraAccessKey = key;
+  try {
+    if (key) sessionStorage.setItem(cameraKeyStorage, key);
+    else sessionStorage.removeItem(cameraKeyStorage);
+  } catch {
+    // The current view can still use the key when session storage is unavailable.
+  }
+}
+
+function acceptCameraLink() {
+  const fragment = new URLSearchParams(location.hash.slice(1));
+  if (!fragment.has("camera")) return;
+
+  const key = fragment.get("camera");
+  fragment.delete("camera");
+  const remaining = fragment.toString();
+  history.replaceState(history.state, "", location.pathname + location.search + (remaining ? "#" + remaining : ""));
+  stopCameraPreview();
+  if (cameraKeyFormat.test(key)) {
+    rememberCameraKey(key);
+    showNotice(cameraAccessNotice, "");
+  } else {
+    rememberCameraKey("");
+    showNotice(cameraAccessNotice, `This camera link is invalid. ${cameraKeyHelp}`);
+  }
+  setCameraExpanded(true);
+}
+
+function setCameraStatus(state, message) {
+  cameraStatus.dataset.state = state;
+  if (cameraStatus.textContent !== message) cameraStatus.textContent = message;
+}
+
+function clearCameraImage() {
+  if (!cameraImageUrl) return;
+  cameraImage.hidden = true;
+  cameraImage.removeAttribute("src");
+  URL.revokeObjectURL(cameraImageUrl);
+  cameraImageUrl = undefined;
+}
+
+function stopCameraPreview() {
+  clearTimeout(cameraTimer);
+  cameraTimer = undefined;
+  cameraRequest?.abort();
+  cameraRequest = undefined;
+  clearCameraImage();
+}
+
+function scheduleCameraFrame(delay) {
+  cameraTimer = setTimeout(() => {
+    cameraTimer = undefined;
+    loadCameraFrame();
+  }, Math.min(delay, 2_147_483_647));
+}
+
+function cameraRetryDelay(header) {
+  const delay = /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+  return Number.isFinite(delay) ? Math.max(cameraRefreshMilliseconds, delay) : 60_000;
+}
+
+async function loadCameraFrame() {
+  const retryDelay = cameraRetryAt - Date.now();
+  if (retryDelay > 0) {
+    setCameraStatus("rate-limited", cameraRetryMessage);
+    scheduleCameraFrame(retryDelay);
+    return;
+  }
+
+  const controller = new AbortController();
+  cameraRequest = controller;
+  let nextUrl;
+  try {
+    const response = await fetch(hosted ? "/api/camera" : "/api/camera.jpg", {
+      headers: hosted ? { Authorization: "Bearer " + cameraAccessKey } : { "X-Desk-Preview": "1" },
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(cameraTimeoutMilliseconds)]),
+      cache: "no-store",
+      mode: "same-origin",
+      redirect: "error",
+    });
+    if (controller.signal.aborted) return;
+    if (response.headers.get("X-Desk-Login-Required") === "1") {
+      window.location.replace("/");
+      return;
+    }
+    if (hosted && response.status === 401) {
+      rememberCameraKey("");
+      showNotice(cameraAccessNotice, "Camera access key rejected. Check the key and letter case.");
+      syncCameraPreview();
+      cameraAccessInput.focus();
+      return;
+    }
+    if (hosted && response.status === 429) {
+      cameraRetryAt = Date.now() + cameraRetryDelay(response.headers.get("Retry-After"));
+      clearCameraImage();
+      setCameraStatus("rate-limited", cameraRetryMessage);
+      return;
+    }
+    if (response.status === 503) {
+      clearCameraImage();
+      setCameraStatus("waiting", hosted ? "Waiting for the Pi to send a frame…" : "Waiting for a camera frame…");
+      return;
+    }
+    if (!response.ok) throw new Error(`Camera request failed with ${response.status}`);
+    const frame = await response.blob();
+    if (controller.signal.aborted) return;
+    if (frame.type !== "image/jpeg" || !frame.size) throw new Error("Missing camera frame");
+
+    nextUrl = URL.createObjectURL(frame);
+    const nextFrame = new Image();
+    nextFrame.src = nextUrl;
+    await nextFrame.decode();
+    if (controller.signal.aborted) return;
+
+    if (cameraImageUrl) URL.revokeObjectURL(cameraImageUrl);
+    cameraImageUrl = nextUrl;
+    nextUrl = undefined;
+    cameraImage.src = cameraImageUrl;
+    cameraImage.hidden = false;
+    setCameraStatus("live", "Live camera");
+  } catch {
+    if (!controller.signal.aborted) {
+      clearCameraImage();
+      setCameraStatus("unavailable", "Camera preview unavailable. Retrying…");
+    }
+  } finally {
+    if (nextUrl) URL.revokeObjectURL(nextUrl);
+    if (cameraRequest === controller) {
+      cameraRequest = undefined;
+      if (cameraPreviewIsVisible()) {
+        scheduleCameraFrame(Math.max(cameraRefreshMilliseconds, cameraRetryAt - Date.now()));
+      }
+    }
+  }
+}
+
+function syncCameraPreview() {
+  const requiresKey = hosted && !cameraAccessKey;
+  cameraAccessForm.hidden = !requiresKey;
+  cameraFeed.hidden = requiresKey;
+  if (!cameraPreviewIsVisible()) {
+    stopCameraPreview();
+  } else if (!cameraRequest && cameraTimer === undefined) {
+    setCameraStatus("waiting", "Waiting for a camera frame…");
+    loadCameraFrame();
+  }
+}
+
+function setCameraExpanded(expanded) {
+  cameraPreview.hidden = !expanded;
+  cameraToggle.setAttribute("aria-expanded", String(expanded));
+  cameraToggle.textContent = expanded ? "Hide camera" : "Show camera";
+  if (!expanded) cameraAccessInput.value = "";
+  syncCameraPreview();
 }
 
 function describeHour(hour) {
@@ -215,7 +404,7 @@ function renderDesks(data) {
   const hasDesks = data.desks.length > 0;
   deskTable.hidden = !hasDesks;
   deskEmpty.hidden = hasDesks;
-  deskEmpty.textContent = "No desks configured.";
+  deskEmpty.textContent = "No desk records for this date.";
 
   const rows = data.desks.map(desk => {
     const row = document.createElement("tr");
@@ -236,6 +425,7 @@ function render(data) {
   liveReport = data;
   requestedDate = data.date;
   renderLive(data, true);
+  if (!hosted) cameraPanel.hidden = sourceMode === "demo" || data.mode !== "camera";
   dateDescription.textContent = `${weekdayFormatter.format(new Date(`${data.date}T12:00:00Z`))} · ${data.timezone}`;
   reportDate.max = data.today;
   reportDate.value = data.date;
@@ -326,6 +516,41 @@ previousDay.addEventListener("click", () => stepDay(-1));
 nextDay.addEventListener("click", () => stepDay(1));
 reportDate.addEventListener("change", () => changeDay(reportDate.value));
 simulatorButton.addEventListener("click", toggleSimulation);
+cameraToggle.addEventListener("click", () => {
+  const opening = cameraPreview.hidden;
+  setCameraExpanded(opening);
+  if (opening && !cameraAccessForm.hidden) cameraAccessInput.focus();
+});
+if (hosted) {
+  const logout = document.getElementById("dashboardLogout");
+  logout.hidden = false;
+  logout.addEventListener("submit", () => rememberCameraKey(""));
+  cameraPanel.hidden = false;
+  try {
+    const savedKey = sessionStorage.getItem(cameraKeyStorage);
+    if (cameraKeyFormat.test(savedKey)) cameraAccessKey = savedKey;
+  } catch {
+    // A private link or a manually entered key can still unlock this view.
+  }
+  cameraAccessForm.addEventListener("submit", event => {
+    event.preventDefault();
+    const key = cameraAccessInput.value;
+    if (!cameraKeyFormat.test(key)) {
+      showNotice(cameraAccessNotice, cameraKeyHelp);
+      cameraAccessInput.focus();
+      return;
+    }
+    cameraAccessInput.value = "";
+    rememberCameraKey(key);
+    showNotice(cameraAccessNotice, "");
+    syncCameraPreview();
+  });
+  acceptCameraLink();
+  window.addEventListener("hashchange", acceptCameraLink);
+}
+document.addEventListener("visibilitychange", syncCameraPreview);
+window.addEventListener("pagehide", stopCameraPreview);
+window.addEventListener("pageshow", syncCameraPreview);
 chartColumns.addEventListener("keydown", event => {
   const buttons = Array.from(chartColumns.children);
   const current = buttons.indexOf(event.target);
@@ -344,7 +569,7 @@ chartColumns.addEventListener("keydown", event => {
 
 loadDay("");
 setInterval(() => {
-  if (!request && !simulatorPending) {
+  if (!request && !simulatorPending && (!hosted || !document.hidden)) {
     loadDay(followsToday ? "" : requestedDate, true);
   }
 }, refreshMilliseconds);

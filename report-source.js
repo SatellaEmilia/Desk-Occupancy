@@ -7,6 +7,7 @@ const serverSource = {
       signal: AbortSignal.any([signal, AbortSignal.timeout(requestTimeoutMs)]),
       cache: "no-store",
     });
+    if (response.headers.get("X-Desk-Login-Required") === "1") window.location.replace("/");
     if (!response.ok) throw new Error(`Report request failed with ${response.status}`);
     return response.json();
   },
@@ -29,7 +30,7 @@ const serverSource = {
 export async function createReportSource(useBrowserDemo) {
   if (!useBrowserDemo) return serverSource;
 
-  const { createDemo } = await import("./demo.js?v=eec4f00db216");
+  const { createDemo } = await import("./demo.js?v=2d2c55b5fc20");
   const demo = createDemo();
   return {
     loadDay: demo.dailyReport,
