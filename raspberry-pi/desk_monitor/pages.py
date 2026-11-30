@@ -2,11 +2,12 @@
 
 from hashlib import sha256
 from pathlib import Path
+from shutil import copyfile
 
 from .server import STATIC_DIR
 
 
-ASSETS = ("app.js", "report-source.js", "demo.js", "style.css")
+ASSETS = ("app.js", "report-source.js", "demo.js", "style.css", "excel-report.js", "zip.js")
 
 
 def export_pages(destination):
@@ -28,4 +29,5 @@ def export_pages(destination):
     destination.mkdir(parents=True, exist_ok=True)
     for name, content in {"index.html": html, **assets}.items():
         (destination / name).write_text(version_links(content), encoding="utf-8", newline="\n")
+    copyfile(STATIC_DIR / "favicon.png", destination / "favicon.png")
     (destination / ".nojekyll").touch()

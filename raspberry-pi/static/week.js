@@ -164,7 +164,9 @@ export function createWeekComparison({ loadWeek, duration, formatRate }) {
       const labelCounts = new Map();
       for (const [, label] of desks) labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
       const options = desks.map(([id, label]) => new Option(labelCounts.get(label) > 1 ? `${label} (${id})` : label, id));
-      deskFilter.replaceChildren(new Option("All desks", ""), ...options);
+      // Clear only the options so the selected-content button stays in place.
+      deskFilter.length = 0;
+      deskFilter.append(new Option("All desks", ""), ...options);
       renderedDesks = key;
     }
     if (!roster.has(selectedDesk)) selectedDesk = "";

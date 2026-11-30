@@ -3,7 +3,9 @@ import { createReportSource } from "./report-source.js";
 const reportDate = document.getElementById("reportDate");
 const previousDay = document.getElementById("previousDay");
 const nextDay = document.getElementById("nextDay");
+const exportExcel = document.getElementById("exportExcel");
 const exportCsv = document.getElementById("exportCsv");
+const exportNotice = document.getElementById("exportNotice");
 const dateDescription = document.getElementById("dateDescription");
 const notice = document.getElementById("notice");
 
@@ -65,7 +67,8 @@ const demoStatuses = { starting: "Starting simulation…", online: "Simulated re
 const sourceMode = document.documentElement.dataset.source;
 const hosted = sourceMode === "hosted";
 const refreshMilliseconds = hosted ? 15000 : 3000;
-const cameraRefreshMilliseconds = hosted ? 2500 : 1000;
+const cameraFrameMilliseconds = 250;
+const cameraRetryMilliseconds = 1000;
 const cameraTimeoutMilliseconds = 4000;
 const cameraKeyFormat = /^[A-Za-z0-9_-]{8,128}$/;
 const cameraKeyHelp = "Use 8–128 letters, numbers, hyphens, or underscores.";
@@ -76,6 +79,7 @@ const source = await createReportSource(sourceMode === "demo");
 let request;
 let report;
 let liveReport;
+let exportingExcel = false;
 let simulatorPending = false;
 let followsToday = true;
 let requestedDate = "";
@@ -86,6 +90,7 @@ let weekComparison;
 let cameraRequest;
 let cameraTimer;
 let cameraImageUrl;
+let cameraFrameTag;
 let cameraAccessKey = "";
 let cameraRetryAt = 0;
 
@@ -125,8 +130,10 @@ function clearReport(message) {
   deskRows.replaceChildren();
   deskEmpty.hidden = false;
   deskEmpty.textContent = message;
+  exportExcel.disabled = true;
   exportCsv.removeAttribute("href");
   exportCsv.setAttribute("aria-disabled", "true");
+  showNotice(exportNotice, "");
 }
 
 function createElement(tag, className, content) {
@@ -224,6 +231,7 @@ function setCameraStatus(state, message) {
 }
 
 function clearCameraImage() {
+  cameraFrameTag = undefined;
   if (!cameraImageUrl) return;
   cameraImage.hidden = true;
   cameraImage.removeAttribute("src");
@@ -248,7 +256,7 @@ function scheduleCameraFrame(delay) {
 
 function cameraRetryDelay(header) {
   const delay = /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
-  return Number.isFinite(delay) ? Math.max(cameraRefreshMilliseconds, delay) : 60_000;
+  return Number.isFinite(delay) ? Math.max(cameraRetryMilliseconds, delay) : 60_000;
 }
 
 async function loadCameraFrame() {
@@ -261,10 +269,14 @@ async function loadCameraFrame() {
 
   const controller = new AbortController();
   cameraRequest = controller;
+  const started = performance.now();
+  const headers = hosted ? { Authorization: "Bearer " + cameraAccessKey } : { "X-Desk-Preview": "1" };
+  if (cameraFrameTag) headers["If-None-Match"] = cameraFrameTag;
+  let live = false;
   let nextUrl;
   try {
     const response = await fetch(hosted ? "/api/camera" : "/api/camera.jpg", {
-      headers: hosted ? { Authorization: "Bearer " + cameraAccessKey } : { "X-Desk-Preview": "1" },
+      headers,
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(cameraTimeoutMilliseconds)]),
       cache: "no-store",
       mode: "same-origin",
@@ -273,6 +285,10 @@ async function loadCameraFrame() {
     if (controller.signal.aborted) return;
     if (response.headers.get("X-Desk-Login-Required") === "1") {
       window.location.replace("/");
+      return;
+    }
+    if (response.status === 304 && cameraFrameTag) {
+      live = true;
       return;
     }
     if (hosted && response.status === 401) {
@@ -306,10 +322,12 @@ async function loadCameraFrame() {
 
     if (cameraImageUrl) URL.revokeObjectURL(cameraImageUrl);
     cameraImageUrl = nextUrl;
+    cameraFrameTag = hosted ? response.headers.get("ETag") : undefined;
     nextUrl = undefined;
     cameraImage.src = cameraImageUrl;
     cameraImage.hidden = false;
     setCameraStatus("live", "Live camera");
+    live = true;
   } catch {
     if (!controller.signal.aborted) {
       clearCameraImage();
@@ -320,7 +338,8 @@ async function loadCameraFrame() {
     if (cameraRequest === controller) {
       cameraRequest = undefined;
       if (cameraPreviewIsVisible()) {
-        scheduleCameraFrame(Math.max(cameraRefreshMilliseconds, cameraRetryAt - Date.now()));
+        const delay = hosted && live ? cameraFrameMilliseconds - (performance.now() - started) : cameraRetryMilliseconds;
+        scheduleCameraFrame(Math.max(0, delay, cameraRetryAt - Date.now()));
       }
     }
   }
@@ -506,6 +525,8 @@ function render(data) {
   reportDate.disabled = false;
   previousDay.disabled = false;
   nextDay.disabled = data.date >= data.today;
+  exportExcel.disabled = exportingExcel;
+  if (!sameDate) showNotice(exportNotice, "");
   const csv = source.csvLink(data);
   exportCsv.href = csv.href;
   if (csv.filename) exportCsv.download = csv.filename;
@@ -523,6 +544,39 @@ function render(data) {
   renderChart(data.hours, sameDate);
   renderDesks(data);
   weekComparison?.update(data);
+}
+
+async function downloadExcel() {
+  const data = report;
+  if (!data || exportingExcel) return;
+  exportingExcel = true;
+  exportExcel.disabled = true;
+  showNotice(exportNotice, "");
+
+  try {
+    const { createExcelReport } = await import("./excel-report.js");
+    const workbook = new Blob([createExcelReport(data)], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    const url = URL.createObjectURL(workbook);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `desk-occupancy-${data.date}.xlsx`;
+    document.body.append(link);
+    try {
+      link.click();
+    } finally {
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    }
+  } catch {
+    if (report?.date === data.date) {
+      showNotice(exportNotice, "Couldn’t download Excel. Try again or download the raw CSV.");
+    }
+  } finally {
+    exportingExcel = false;
+    exportExcel.disabled = !report;
+  }
 }
 
 async function loadDay(date, refresh = false) {
@@ -590,6 +644,7 @@ function stepDay(days) {
 previousDay.addEventListener("click", () => stepDay(-1));
 nextDay.addEventListener("click", () => stepDay(1));
 reportDate.addEventListener("change", () => changeDay(reportDate.value));
+exportExcel.addEventListener("click", downloadExcel);
 simulatorButton.addEventListener("click", toggleSimulation);
 cameraToggle.addEventListener("click", () => {
   const opening = cameraPreview.hidden;

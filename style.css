@@ -78,7 +78,8 @@ h1 {
 
 .simulator-button,
 .camera-button,
-.export {
+.export,
+.export-csv {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -252,7 +253,7 @@ h1 {
 .report-heading h2 { font-size: 1.5rem; line-height: 1.15; letter-spacing: -.035em; }
 .report-heading p { min-height: 1.25em; margin-top: 6px; color: var(--muted); font-size: .83rem; }
 
-.toolbar { display: flex; flex-wrap: wrap; gap: 7px; }
+.toolbar, .report-exports { display: flex; flex-wrap: wrap; gap: 7px; }
 
 .date-control {
   display: flex;
@@ -289,9 +290,12 @@ h1 {
   font-weight: 600;
 }
 
-.export { border-color: transparent; background: var(--accent-dark); color: white; text-decoration: none; }
-.export[href]:hover { background: var(--accent); }
-.export[aria-disabled="true"] { background: var(--accent-soft); color: var(--muted); }
+.export { border-color: transparent; background: var(--accent-dark); color: white; cursor: pointer; }
+.export:not(:disabled):hover { background: var(--accent); }
+.export:disabled { background: var(--accent-soft); color: var(--muted); cursor: default; }
+.export-csv { background: var(--surface); color: var(--ink); text-decoration: none; }
+.export-csv[href]:hover { background: var(--accent-soft); }
+.export-csv[aria-disabled="true"] { color: var(--muted); }
 .download-mark { position: relative; width: 13px; height: 12px; border-bottom: 1.5px solid currentColor; }
 .download-mark::before { content: ""; position: absolute; left: 6px; height: 8px; border-left: 1.5px solid currentColor; }
 .download-mark::after {

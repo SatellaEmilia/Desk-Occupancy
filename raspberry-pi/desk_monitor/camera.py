@@ -278,6 +278,7 @@ class CameraSource(CameraCapture):
         super().__init__(camera)
         self._desks = desks
         self._confidence = camera.get("confidence", 0.5)
+        self._preview_detections = (set(), ())
 
     def __enter__(self):
         self._net = self._load_detector()
@@ -415,10 +416,17 @@ class CameraSource(CameraCapture):
         frame = self.read_frame()
         people = self._people_in_frame(frame)
         occupied = self._occupied_desks(people)
+        self._preview_detections = (occupied, tuple(person.box for person in people))
         if preview is not None:
-            person_boxes = (person.box for person in people)
-            publish_preview(preview, self._cv2, frame, self._desks, occupied, person_boxes)
+            self.preview(preview, frame)
         return occupied
+
+    def preview(self, monitor, frame=None):
+        """Render a fresh image with the most recent sampled detections."""
+        if frame is None:
+            frame = self.read_frame()
+        occupied, person_boxes = self._preview_detections
+        publish_preview(monitor, self._cv2, frame, self._desks, occupied, person_boxes)
 
 
 def _ask_desk_name(current_name: str) -> str | None:

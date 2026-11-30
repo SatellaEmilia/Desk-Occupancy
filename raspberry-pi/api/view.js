@@ -21,6 +21,7 @@ function showLogin(res, status = 200, error = "", headers = {}) {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>เข้าสู่ระบบ · Desk Occupancy</title>
+  <link rel="icon" href="/favicon.png" type="image/png" sizes="48x48">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body class="login-page">

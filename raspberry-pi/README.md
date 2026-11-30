@@ -1,6 +1,6 @@
 # Desk Occupancy
 
-See which desks are free and how they were used throughout the day. Pick a date to see the hourly breakdown or download a CSV. A Raspberry Pi runs person detection locally and maps each detection to a configured chair zone.
+See which desks are free and how they were used throughout the day. Pick a date to see the hourly breakdown or download the Excel report. A Raspberry Pi runs person detection locally and maps each detection to a configured chair zone.
 
 Seat time measures desk use. Work can happen away from a desk. The occupancy dashboard records desk IDs and hourly durations. You can open a live camera view on the Pi dashboard, and calibration displays live images in a local desktop window.
 
@@ -79,7 +79,7 @@ Use a Raspberry Pi 4 or 5 with Raspberry Pi OS Desktop for the initial calibrati
 
 ## View the camera in the dashboard
 
-With `run` or `track --dashboard` active, open the dashboard on the Pi or through the SSH tunnel above. Select **Show camera** under **Camera view** to see the current image with desk zones and detected people in a 16:9 frame. Other camera aspect ratios use dark borders to keep the full scene visible. Select **Hide camera** to close it. With `run`, the image updates at the monitor's sampling interval, every two seconds by default.
+With `run` or `track --dashboard` active, open the dashboard on the Pi or through the SSH tunnel above. Select **Show camera** under **Camera view** to see the current image with desk zones and detected people in a 16:9 frame. Other camera aspect ratios use dark borders to keep the full scene visible. Select **Hide camera** to close it. With `run`, preview images between occupancy samples use the most recent detections.
 
 People and their surroundings may be visible in the preview. The Pi keeps only a recent preview image in memory. Vercel can show the same view when private camera access is configured.
 
@@ -103,7 +103,7 @@ Start with one or two desks. Leave each chair empty, sit in it, then leave it wh
 
 The starting settings sample every two seconds, confirm occupancy after four seconds of consistent detections, and confirm vacancy after six seconds. Camera gaps and unconfirmed startup observations do not add monitored time. If a camera disconnects, the dashboard shows an unknown desk state and the app tries to reconnect. Check the terminal for camera errors.
 
-The daily CSV includes occupied and observed seconds per desk. Camera reports are stored in `data/occupancy.sqlite3` with a rolling 30-day retention period by default. Keep the same desk ID for the same seat across restarts, and use a new database path if the reporting time zone changes.
+The daily Excel report shows occupied, available, and monitored time in hours and minutes, with separate views by desk and by hour. **Raw CSV** includes occupied and observed seconds per desk. Camera reports are stored in `data/occupancy.sqlite3` with a rolling 30-day retention period by default. Keep the same desk ID for the same seat across restarts, and use a new database path if the reporting time zone changes.
 
 The chart, per-desk table, and CSV use the desk names and durations recorded for the selected day. Renaming a desk updates its label for the current day. Removing a desk takes it off the live dashboard and preserves its recorded time. When opening an older database for the first time, the monitor keeps the stored durations and uses the label still in the configuration or the desk ID if the original label is unavailable.
 
@@ -185,7 +185,7 @@ After saving, sit in each seat and then leave it to check **Occupied** and **Ava
 
 ### View live stats on a Vercel deployment
 
-Set the Vercel **Root Directory** to `raspberry-pi` when deploying from this repository. Open the HTTPS URL for your deployment and enter the dashboard password to view live status, open reports, or download CSV files. A sign-in lasts up to 12 hours. Use **Sign out** when leaving a shared device. The cloud functions use private report storage in Upstash Redis through the connection settings supplied by the Vercel Marketplace integration.
+Set the Vercel **Root Directory** to `raspberry-pi` when deploying from this repository. Open the HTTPS URL for your deployment and enter the dashboard password to view live status, open reports, or download Excel and CSV files. A sign-in lasts up to 12 hours. Use **Sign out** when leaving a shared device. The cloud functions use private report storage in Upstash Redis through the connection settings supplied by the Vercel Marketplace integration.
 
 Set `DESK_DASHBOARD_PASSWORD` (8 to 128 characters) and a separate, randomly generated `DESK_DASHBOARD_SESSION_SECRET` (at least 32 characters) as production secrets in Vercel, then redeploy. Changing the password ends existing sign-ins. Five failed attempts from the same address pause further attempts for five minutes. Set the separate `DESK_INGEST_TOKEN` production secret for Pi uploads.
 
@@ -195,12 +195,12 @@ On the Pi, place a private JSON file at `data/vercel-sync.json` with the product
 python -m desk_monitor.sync --config data/vercel-sync.json
 ```
 
-Sync sends current desk states and occupancy durations about every 30 seconds. The first sync also uploads available records for the previous seven days. If the Pi stops sending fresh readings, the hosted dashboard shows **Camera offline** and keeps the recorded durations available.
+Sync sends current desk states and occupancy durations about every 30 seconds. On the first run and after an outage, it uploads all retained daily reports that Vercel has yet to acknowledge. After each successful batch, it records the acknowledged dates in `data/vercel-sync.state.json` alongside the sync configuration so a restart can resume the upload. Run the sync as a user who can write to that folder. Add `--once` to send the current report and drain the retained backlog in one run.
 
-The hosted report uses the saved desk names and durations for the selected date. Upgrade the Pi monitor and sync process together so future uploads include both the daily roster and the current live desk list.
+If the Pi stops sending fresh readings, the hosted dashboard shows **Camera offline** and keeps its recorded durations available. Upgrade and restart the Pi monitor and sync process together so sync can discover all retained report dates. The existing Vercel ingest endpoint accepts the replay batches.
 
 ### View the camera on Vercel
 
 Set `DESK_CAMERA_VIEWER_KEY` as a production secret in Vercel. The key must be 8 to 128 characters using letters, numbers, hyphens, or underscores. It is case-sensitive and uses a separate value from the ingest token. The viewer endpoint temporarily limits repeated incorrect guesses. Redeploy the dashboard and add `"camera_preview": true` to the Pi's private sync configuration, then restart sync. The existing ingest token continues to authenticate the Pi.
 
-Sign in to the hosted dashboard, then open **Show camera** and enter the viewer key. A private link ending in `#camera=YOUR_VIEWER_KEY` also opens the camera. Keep the link private. Allow one sync interval for the first frame. The Pi sends images while a viewer requests them, and the hosted cache expires each image after eight seconds.
+Sign in to the hosted dashboard, then open **Show camera** and enter the viewer key. A private link ending in `#camera=YOUR_VIEWER_KEY` also opens the camera. Keep the link private. Allow one sync interval for the first frame. The hosted preview targets up to four frames per second while a viewer requests it. The actual rate depends on the Pi's capture and detection speed and the network. To apply the faster preview on an existing installation, update the code on the Pi and restart both its dashboard and sync process. The hosted cache expires each image after eight seconds.

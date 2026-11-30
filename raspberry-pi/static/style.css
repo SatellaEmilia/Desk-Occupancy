@@ -78,7 +78,8 @@ h1 {
 
 .simulator-button,
 .camera-button,
-.export {
+.export,
+.export-csv {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -252,7 +253,7 @@ h1 {
 .report-heading h2 { font-size: 1.5rem; line-height: 1.15; letter-spacing: -.035em; }
 .report-heading p { min-height: 1.25em; margin-top: 6px; color: var(--muted); font-size: .83rem; }
 
-.toolbar { display: flex; flex-wrap: wrap; gap: 7px; }
+.toolbar, .report-exports { display: flex; flex-wrap: wrap; gap: 7px; }
 
 .date-control {
   display: flex;
@@ -289,9 +290,12 @@ h1 {
   font-weight: 600;
 }
 
-.export { border-color: transparent; background: var(--accent-dark); color: white; text-decoration: none; }
-.export[href]:hover { background: var(--accent); }
-.export[aria-disabled="true"] { background: var(--accent-soft); color: var(--muted); }
+.export { border-color: transparent; background: var(--accent-dark); color: white; cursor: pointer; }
+.export:not(:disabled):hover { background: var(--accent); }
+.export:disabled { background: var(--accent-soft); color: var(--muted); cursor: default; }
+.export-csv { background: var(--surface); color: var(--ink); text-decoration: none; }
+.export-csv[href]:hover { background: var(--accent-soft); }
+.export-csv[aria-disabled="true"] { color: var(--muted); }
 .download-mark { position: relative; width: 13px; height: 12px; border-bottom: 1.5px solid currentColor; }
 .download-mark::before { content: ""; position: absolute; left: 6px; height: 8px; border-left: 1.5px solid currentColor; }
 .download-mark::after {
@@ -482,24 +486,109 @@ h1 {
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
-.week-control { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; color: var(--muted); font-size: .79rem; font-weight: 650; }
+.week-control { display: inline-flex; align-items: center; gap: 9px; min-width: 0; max-width: 100%; color: var(--muted); font-size: .82rem; font-weight: 650; }
 .week-control select {
   min-width: 0;
   max-width: min(240px, 100%);
-  min-height: 42px;
-  padding: 0 7px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid #c9d4c5;
+  border-radius: 12px;
   background: var(--surface);
+  box-shadow: 0 1px 2px #2027200d;
   color: var(--ink);
   font: inherit;
   white-space: nowrap;
   text-overflow: ellipsis;
+  cursor: pointer;
 }
 .week-desk-field select { width: clamp(145px, 22vw, 240px); }
-.week-hours-field select { width: 145px; }
-.week-control select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.week-control select:disabled { color: var(--muted); }
+.week-hours-field select { width: 164px; }
+.week-control select:enabled:hover { border-color: #8b9d83; background: #f2f5ee; }
+.week-control select:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.week-control select:disabled {
+  border-color: var(--line);
+  background: #f5f4ee;
+  box-shadow: none;
+  color: var(--muted);
+  cursor: default;
+}
+
+@supports (appearance: base-select) and selector(::picker(select)) {
+  .week-control select,
+  .week-control select::picker(select) { appearance: base-select; }
+
+  .week-control select {
+    align-items: center;
+    gap: 9px;
+  }
+  .week-control selectedcontent {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .week-control select::picker-icon {
+    width: 7px;
+    height: 7px;
+    margin: -3px 2px 0 auto;
+    flex: 0 0 7px;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    color: var(--accent);
+    transform: rotate(45deg);
+    content: "";
+  }
+  .week-control select:open {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .week-control select:open::picker-icon { transform: translateY(3px) rotate(225deg); }
+  .week-control select:disabled::picker-icon { color: currentColor; }
+
+  .week-control select::picker(select) {
+    inline-size: anchor-size(width);
+    min-inline-size: 0;
+    max-block-size: min(18rem, 50dvh);
+    margin-block: 6px;
+    padding: 5px;
+    border: 1px solid #c9d4c5;
+    border-radius: 16px;
+    background: var(--surface);
+    box-shadow: 0 12px 28px #20272024, 0 2px 6px #20272012;
+    color: var(--ink);
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .week-control option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    font-weight: 550;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+  .week-control option:checked {
+    background: var(--accent-soft);
+    color: var(--accent-dark);
+    font-weight: 700;
+  }
+  .week-control option:enabled:hover,
+  .week-control option:focus-visible {
+    background: #e2ebdd;
+    outline: 1px solid #8b9d83;
+    outline-offset: -1px;
+  }
+  .week-control option::checkmark {
+    order: 1;
+    margin-inline-start: auto;
+    color: var(--accent);
+  }
+}
 
 .week-insights { margin-top: 12px; }
 .week-insight-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
@@ -668,7 +757,7 @@ h1 {
 }
 
 @media (max-width: 480px) {
-  .week-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .week-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 136px), 1fr)); }
   .week-control { display: grid; gap: 4px; }
   .week-control select { width: 100%; max-width: none; }
   .week-insight-card { padding-inline: 10px; }

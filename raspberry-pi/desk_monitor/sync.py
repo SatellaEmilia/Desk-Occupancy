@@ -4,10 +4,13 @@ import argparse
 import base64
 import json
 import logging
+import os
 import time
-from datetime import date, timedelta
+from datetime import date
+from hashlib import sha256
 from http.client import HTTPException
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from threading import Condition, Thread
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -16,8 +19,11 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 LOGGER = logging.getLogger(__name__)
 REPORT_BODY_LIMIT = 1536 * 1024
+REPORT_BATCH_LIMIT = 8
 CAMERA_FRAME_LIMIT = 320 * 1024
-CAMERA_UPLOAD_INTERVAL = 2.5
+CAMERA_UPLOAD_INTERVAL = 0.25
+CAMERA_RETRY_INTERVAL = 1
+CAMERA_FRAME_REFRESH_INTERVAL = 3
 CAMERA_REQUEST_SECONDS = 15
 
 
@@ -29,6 +35,10 @@ class _NoRedirect(HTTPRedirectHandler):
 
 LOCAL = build_opener(ProxyHandler({}), _NoRedirect())
 HOSTED = build_opener(_NoRedirect())
+
+
+class SyncError(RuntimeError):
+    """A sync failure with a message safe to log."""
 
 
 def aggregate_report(report):
@@ -66,21 +76,50 @@ def local_report(port, day=None):
         return aggregate_report(json.load(response))
 
 
+def _parse_day(value):
+    if not isinstance(value, str):
+        raise ValueError("Expected an ISO report date")
+    day = date.fromisoformat(value)
+    if day.isoformat() != value:
+        raise ValueError("Expected an ISO report date")
+    return day
+
+
+def local_report_dates(port):
+    with LOCAL.open(f"http://127.0.0.1:{port}/api/report-dates", timeout=5) as response:
+        index = json.load(response)
+    if not isinstance(index, dict):
+        raise SyncError("The Pi returned an invalid retained report list")
+    today = _parse_day(index.get("today"))
+    dates = index.get("dates")
+    if not isinstance(dates, list) or len(dates) > 365:
+        raise SyncError("The Pi returned an invalid retained report list")
+    retained = sorted({_parse_day(value) for value in dates})
+    if any(day >= today for day in retained):
+        raise SyncError("The Pi returned an invalid retained report date")
+    return today, retained
+
+
 def _json_body(payload):
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
 def _report_batches(reports):
-    current = reports[0]
+    reports = iter(reports)
+    current = next(reports)
     batch = [current]
     current_size = len(_json_body({"reports": batch}))
+    if current_size > REPORT_BODY_LIMIT:
+        raise SyncError("The current report exceeds the hosted upload size limit")
     size = current_size
-    for historical in reports[1:]:
+    for historical in reports:
         entry_size = 1 + len(_json_body(historical))
-        if size + entry_size > REPORT_BODY_LIMIT:
+        if len(batch) >= REPORT_BATCH_LIMIT or size + entry_size > REPORT_BODY_LIMIT:
             yield batch
             batch = [current]
             size = current_size
+        if size + entry_size > REPORT_BODY_LIMIT:
+            raise SyncError(f"Report {historical['date']} exceeds the hosted upload size limit with the current report")
         batch.append(historical)
         size += entry_size
     yield batch
@@ -108,11 +147,15 @@ def _camera_requested(response, field):
 def send_reports(endpoint, token, reports, *, camera_preview=False):
     request = _publisher_request(endpoint, token, {"reports": reports}, camera_preview=camera_preview)
     with HOSTED.open(request, timeout=12) as response:
-        if response.status not in (200, 201, 204):
-            raise RuntimeError(f"The hosted dashboard returned status {response.status}")
-        if camera_preview:
-            return _camera_requested(response, "camera_requested")
-    return False
+        if response.status != 200:
+            raise SyncError(f"The hosted dashboard returned HTTP {response.status}")
+        try:
+            result = json.loads(response.read(4096))
+        except ValueError as error:
+            raise SyncError("The hosted dashboard returned an invalid report acknowledgment") from error
+        if not isinstance(result, dict) or type(result.get("accepted")) is not int or result["accepted"] != len(reports):
+            raise SyncError("The hosted dashboard did not acknowledge the whole report batch")
+    return camera_preview and result.get("camera_requested") is True
 
 
 def _local_camera_frame(port):
@@ -167,18 +210,26 @@ class _CameraPublisher:
 
     def _run(self):
         last_failed = False
+        last_jpeg = None
+        last_upload = 0.0
         while True:
             with self._condition:
                 self._condition.wait_for(lambda: self._closed or self._request_is_active())
                 if self._closed:
                     return
                 original_request = self._requested_until
+            started = time.monotonic()
+            interval = CAMERA_UPLOAD_INTERVAL
             try:
                 jpeg = _local_camera_frame(self._port)
                 with self._condition:
                     should_send = not self._closed and self._request_is_active()
-                if jpeg is not None and should_send:
+                if jpeg is None:
+                    interval = CAMERA_RETRY_INTERVAL
+                elif should_send and (jpeg != last_jpeg or started - last_upload >= CAMERA_FRAME_REFRESH_INTERVAL):
                     requested = _send_camera_frame(self._endpoint, self._token, jpeg)
+                    last_jpeg = jpeg if requested else None
+                    last_upload = time.monotonic()
                     with self._condition:
                         # A newer report response takes precedence over this upload's response.
                         if self._requested_until == original_request:
@@ -188,12 +239,16 @@ class _CameraPublisher:
                 if not last_failed:
                     LOGGER.warning("Hosted camera preview could not sync (%s).", type(error).__name__)
                 last_failed = True
+                interval = CAMERA_RETRY_INTERVAL
             with self._condition:
-                self._condition.wait_for(lambda: self._closed, timeout=CAMERA_UPLOAD_INTERVAL)
+                delay = max(0, interval - (time.monotonic() - started))
+                self._condition.wait_for(lambda: self._closed, timeout=delay)
 
 
 def run(config_path, *, once=False):
-    config = json.loads(Path(config_path).read_text(encoding="utf-8"))
+    config_path = Path(config_path).resolve()
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    state_path = config_path.with_suffix(".state.json")
     endpoint, token = config["url"], config["token"]
     parsed = urlsplit(endpoint)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.query or parsed.fragment:
@@ -215,57 +270,112 @@ def run(config_path, *, once=False):
         camera_endpoint = parsed._replace(path="/api/camera").geturl()
         camera = _CameraPublisher(camera_endpoint, token, port)
     try:
-        _sync_reports(endpoint, token, port, interval, once, camera)
+        _sync_reports(endpoint, token, port, interval, once, camera, state_path)
     finally:
         if camera is not None:
             camera.close()
 
 
-def _sync_reports(endpoint, token, port, interval, once, camera):
-    last_day = None
+def _read_checkpoint(path, scope):
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict) or not isinstance(payload.get("dates"), list):
+            raise ValueError("Invalid sync checkpoint")
+        if payload.get("scope") == scope:
+            return {_parse_day(value) for value in payload["dates"]}
+    except FileNotFoundError:
+        pass
+    except ValueError:
+        LOGGER.warning("Sync checkpoint is unreadable. Replaying retained reports.")
+    return set()
+
+
+def _write_checkpoint(path, scope, acknowledged):
+    payload = {"scope": scope, "dates": [day.isoformat() for day in sorted(acknowledged)]}
+    temporary = None
+    try:
+        with NamedTemporaryFile(dir=path.parent, delete=False) as output:
+            temporary = Path(output.name)
+            output.write(_json_body(payload) + b"\n")
+            output.flush()
+            os.fsync(output.fileno())
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def _reports_to_send(port, current, dates):
+    yield current
+    for day in dates:
+        historical = local_report(port, day)
+        if historical["today"] != current["today"] or historical["timezone"] != current["timezone"]:
+            raise SyncError("The Pi reporting date or time zone changed during sync")
+        if historical["date"] != day.isoformat() or not historical["desks"]:
+            raise SyncError(f"The Pi report for {day} is no longer available")
+        yield historical
+
+
+def _sync_failure(error):
+    if isinstance(error, SyncError):
+        return str(error)
+    if isinstance(error, HTTPError):
+        return f"HTTP {error.code}"
+    return type(error).__name__
+
+
+def _sync_reports(endpoint, token, port, interval, once, camera, state_path):
+    active = False
     failures = 0
     while True:
         try:
             current = local_report(port)
-            today = date.fromisoformat(current["date"])
-            reports = [current]
-            backfill = 7 if last_day is None else min(7, max(0, (today - last_day).days))
-            for offset in range(1, backfill + 1):
-                historical = local_report(port, today - timedelta(days=offset))
-                desks = historical["desks"]
-                has_history = bool(desks) if "live_desks" in historical else any(
-                    desk["observed_seconds"] > 0 for desk in desks
-                )
-                if historical["today"] == current["today"] and has_history:
-                    reports.append(historical)
-            for batch in _report_batches(reports):
+            today, retained = local_report_dates(port)
+            if current["date"] != current["today"] or current["date"] != today.isoformat():
+                raise SyncError("The Pi reporting date changed during sync")
+            scope = sha256(_json_body([endpoint, port, current["timezone"]])).hexdigest()
+            acknowledged = _read_checkpoint(state_path, scope)
+            confirmed = acknowledged.intersection(retained)
+            pending = [day for day in retained if day not in confirmed]
+            # The next observation may still add the last seconds before midnight.
+            last_reading = current["last_reading_at"]
+            open_day = last_reading[:10] if last_reading and current["source_status"] == "online" else None
+            uploaded = 0
+            for batch in _report_batches(_reports_to_send(port, current, pending)):
                 requested = send_reports(endpoint, token, batch, camera_preview=camera is not None)
+                confirmed.update(_parse_day(report["date"]) for report in batch[1:] if report["date"] != open_day)
+                if confirmed != acknowledged:
+                    _write_checkpoint(state_path, scope, confirmed)
+                    acknowledged = confirmed.copy()
+                uploaded += len(batch) - 1
                 if camera is not None:
                     camera.set_requested(requested)
-            if last_day is None or failures:
+            if not active or failures:
                 LOGGER.info("Hosted dashboard sync active")
-            last_day = today
+            if uploaded:
+                LOGGER.info("Uploaded %d retained desk report(s)", uploaded)
+            active = True
             failures = 0
             if once:
                 return
-        except (OSError, KeyError, ValueError, RuntimeError) as error:
+        except (OSError, HTTPException, KeyError, ValueError, RuntimeError) as error:
             if once:
                 raise
             failures = min(4, failures + 1)
-            LOGGER.warning("Dashboard sync failed (%s). Retrying.", type(error).__name__)
+            LOGGER.warning("Dashboard sync failed (%s). Retrying.", _sync_failure(error))
         time.sleep(min(240, interval * 2 ** max(0, failures - 1)))
 
 
 def main():
     parser = argparse.ArgumentParser(description="Sync the Pi's desk reports and optional camera preview to Vercel")
     parser.add_argument("--config", required=True, help="path to the private sync configuration")
-    parser.add_argument("--once", action="store_true", help="send one update and exit")
+    parser.add_argument("--once", action="store_true", help="send the current report and retained backlog, then exit")
     arguments = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     try:
         run(arguments.config, once=arguments.once)
-    except (OSError, KeyError, ValueError, RuntimeError) as error:
-        LOGGER.error("Dashboard sync could not complete (%s)", type(error).__name__)
+    except (OSError, HTTPException, KeyError, ValueError, RuntimeError) as error:
+        LOGGER.error("Dashboard sync could not complete (%s)", _sync_failure(error))
         return 1
     except KeyboardInterrupt:
         return 0

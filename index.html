@@ -5,8 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>Desk Occupancy</title>
-  <link rel="stylesheet" href="./style.css?v=63c9fef01d15">
-  <script src="./app.js?v=63c9fef01d15" type="module"></script>
+  <link rel="icon" href="./favicon.png" type="image/png" sizes="48x48">
+  <link rel="stylesheet" href="./style.css?v=941257ca80c5">
+  <script src="./app.js?v=461fdbd29a97" type="module"></script>
 </head>
 <body>
   <header class="shell page-header">
@@ -86,9 +87,13 @@
             <input type="date" id="reportDate" aria-label="Report date" disabled>
             <button type="button" class="date-step next" id="nextDay" aria-label="Next day" disabled></button>
           </div>
-          <a class="export" id="exportCsv" aria-disabled="true"><span class="download-mark" aria-hidden="true"></span>Download CSV</a>
+          <div class="report-exports" role="group" aria-label="Download daily report">
+            <button class="export" id="exportExcel" type="button" disabled><span class="download-mark" aria-hidden="true"></span>Download Excel</button>
+            <a class="export-csv" id="exportCsv" aria-disabled="true" aria-label="Download raw CSV">Raw CSV</a>
+          </div>
         </div>
       </div>
+      <p class="notice" id="exportNotice" role="status" hidden></p>
 
       <section class="metrics" aria-label="Daily totals">
         <article class="metric">

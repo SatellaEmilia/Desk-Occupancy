@@ -3,7 +3,9 @@ import { createReportSource } from "./report-source.js?v=63c9fef01d15";
 const reportDate = document.getElementById("reportDate");
 const previousDay = document.getElementById("previousDay");
 const nextDay = document.getElementById("nextDay");
+const exportExcel = document.getElementById("exportExcel");
 const exportCsv = document.getElementById("exportCsv");
+const exportNotice = document.getElementById("exportNotice");
 const dateDescription = document.getElementById("dateDescription");
 const notice = document.getElementById("notice");
 
@@ -76,6 +78,7 @@ const source = await createReportSource(sourceMode === "demo");
 let request;
 let report;
 let liveReport;
+let exportingExcel = false;
 let simulatorPending = false;
 let followsToday = true;
 let requestedDate = "";
@@ -125,8 +128,10 @@ function clearReport(message) {
   deskRows.replaceChildren();
   deskEmpty.hidden = false;
   deskEmpty.textContent = message;
+  exportExcel.disabled = true;
   exportCsv.removeAttribute("href");
   exportCsv.setAttribute("aria-disabled", "true");
+  showNotice(exportNotice, "");
 }
 
 function createElement(tag, className, content) {
@@ -506,6 +511,8 @@ function render(data) {
   reportDate.disabled = false;
   previousDay.disabled = false;
   nextDay.disabled = data.date >= data.today;
+  exportExcel.disabled = exportingExcel;
+  if (!sameDate) showNotice(exportNotice, "");
   const csv = source.csvLink(data);
   exportCsv.href = csv.href;
   if (csv.filename) exportCsv.download = csv.filename;
@@ -523,6 +530,39 @@ function render(data) {
   renderChart(data.hours, sameDate);
   renderDesks(data);
   weekComparison?.update(data);
+}
+
+async function downloadExcel() {
+  const data = report;
+  if (!data || exportingExcel) return;
+  exportingExcel = true;
+  exportExcel.disabled = true;
+  showNotice(exportNotice, "");
+
+  try {
+    const { createExcelReport } = await import("./raspberry-pi/static/excel-report.js");
+    const workbook = new Blob([createExcelReport(data)], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    const url = URL.createObjectURL(workbook);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `desk-occupancy-${data.date}.xlsx`;
+    document.body.append(link);
+    try {
+      link.click();
+    } finally {
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    }
+  } catch {
+    if (report?.date === data.date) {
+      showNotice(exportNotice, "Couldn’t download Excel. Try again or download the raw CSV.");
+    }
+  } finally {
+    exportingExcel = false;
+    exportExcel.disabled = !report;
+  }
 }
 
 async function loadDay(date, refresh = false) {
@@ -590,6 +630,7 @@ function stepDay(days) {
 previousDay.addEventListener("click", () => stepDay(-1));
 nextDay.addEventListener("click", () => stepDay(1));
 reportDate.addEventListener("change", () => changeDay(reportDate.value));
+exportExcel.addEventListener("click", downloadExcel);
 simulatorButton.addEventListener("click", toggleSimulation);
 cameraToggle.addEventListener("click", () => {
   const opening = cameraPreview.hidden;

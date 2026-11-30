@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>Desk Occupancy</title>
+  <link rel="icon" href="./favicon.png" type="image/png" sizes="48x48">
   <link rel="stylesheet" href="./style.css">
   <script src="./app.js" type="module"></script>
 </head>
@@ -86,9 +87,13 @@
             <input type="date" id="reportDate" aria-label="Report date" disabled>
             <button type="button" class="date-step next" id="nextDay" aria-label="Next day" disabled></button>
           </div>
-          <a class="export" id="exportCsv" aria-disabled="true"><span class="download-mark" aria-hidden="true"></span>Download CSV</a>
+          <div class="report-exports" role="group" aria-label="Download daily report">
+            <button class="export" id="exportExcel" type="button" disabled><span class="download-mark" aria-hidden="true"></span>Download Excel</button>
+            <a class="export-csv" id="exportCsv" aria-disabled="true" aria-label="Download raw CSV">Raw CSV</a>
+          </div>
         </div>
       </div>
+      <p class="notice" id="exportNotice" role="status" hidden></p>
 
       <section class="metrics" aria-label="Daily totals">
         <article class="metric">
@@ -168,11 +173,15 @@
           <div class="week-controls">
             <label class="week-control week-desk-field">
               <span>Desk</span>
-              <select id="weekDesk" disabled><option value="">All desks</option></select>
+              <select id="weekDesk" disabled>
+                <button type="button"><selectedcontent></selectedcontent></button>
+                <option value="">All desks</option>
+              </select>
             </label>
             <label class="week-control week-hours-field">
               <span>Hours</span>
               <select id="weekHours">
+                <button type="button"><selectedcontent></selectedcontent></button>
                 <option value="observed" selected>Recorded hours</option>
                 <option value="all">All 24 hours</option>
               </select>

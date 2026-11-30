@@ -18,16 +18,21 @@ from .occupancy import DeskState, HOUR_MS, OccupancyStore, day_bounds, local_dat
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 STATIC_ROUTES = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/favicon.png": ("favicon.png", "image/png"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/report-source.js": ("report-source.js", "text/javascript; charset=utf-8"),
+    "/excel-report.js": ("excel-report.js", "text/javascript; charset=utf-8"),
+    "/zip.js": ("zip.js", "text/javascript; charset=utf-8"),
     "/static/style.css": ("style.css", "text/css; charset=utf-8"),
     "/static/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/static/report-source.js": ("report-source.js", "text/javascript; charset=utf-8"),
+    "/static/excel-report.js": ("excel-report.js", "text/javascript; charset=utf-8"),
+    "/static/zip.js": ("zip.js", "text/javascript; charset=utf-8"),
 }
 LOGGER = logging.getLogger(__name__)
 PREVIEW_REQUEST_SECONDS = 4
-PREVIEW_FRAME_SECONDS = 1
+PREVIEW_FRAME_SECONDS = 0.25
 DEMO_PHASE_SECONDS = 12
 DEMO_OCCUPANCY = (
     (0, 2, 4),
@@ -52,6 +57,7 @@ class Monitor:
         self.demo = demo
         self.demo_paused = False
         self.stop_requested = threading.Event()
+        self.camera_wakeup = threading.Event()
         self.lock = threading.Lock()
         self.desks = settings.desks
         self.states = {desk["id"]: DeskState() for desk in self.desks}
@@ -99,16 +105,19 @@ class Monitor:
 
     def close(self):
         self.stop_requested.set()
+        self.camera_wakeup.set()
         if self.worker is not None:
             self.worker.join(timeout=3)
         with self.lock:
             self.preview_frame = None
             self.store.close()
 
+    def _first_retained_day(self, today):
+        return today - timedelta(days=self.settings.retention_days - 1)
+
     def prune(self, today):
         if today != self.pruned_on:
-            oldest = today - timedelta(days=self.settings.retention_days - 1)
-            self.store.discard_before(oldest)
+            self.store.discard_before(self._first_retained_day(today))
             self.pruned_on = today
 
     def record_desk_roster(self, today):
@@ -170,6 +179,7 @@ class Monitor:
             now = time.monotonic()
             if now >= self.preview_requested_until:
                 self.preview_frame = None
+                self.camera_wakeup.set()
             self.preview_requested_until = now + PREVIEW_REQUEST_SECONDS
             if self.preview_frame is not None:
                 captured_at, jpeg = self.preview_frame
@@ -179,12 +189,15 @@ class Monitor:
             return None
 
     def wants_camera_preview(self):
+        now = time.monotonic()
+        return self._next_camera_preview(now) <= now
+
+    def _next_camera_preview(self, now):
         with self.lock:
-            now = time.monotonic()
             if self.stop_requested.is_set() or now >= self.preview_requested_until:
                 self.preview_frame = None
-                return False
-            return self.preview_frame is None or now - self.preview_frame[0] >= PREVIEW_FRAME_SECONDS
+                return float("inf")
+            return now if self.preview_frame is None else self.preview_frame[0] + PREVIEW_FRAME_SECONDS
 
     def publish_camera_preview(self, jpeg):
         with self.lock:
@@ -199,6 +212,28 @@ class Monitor:
             self.observe(occupied, clock_ms(), time.monotonic())
             wait_seconds = max(0, self.settings.sample_seconds - (time.monotonic() - started))
             self.stop_requested.wait(wait_seconds)
+
+    def sample_camera(self, camera):
+        next_sample = 0.0
+        next_preview_attempt = 0.0
+        while True:
+            self.camera_wakeup.clear()
+            if self.stop_requested.is_set():
+                return
+            now = time.monotonic()
+            if now >= next_sample:
+                occupied = camera.read(preview=self)
+                self.observe(occupied, clock_ms(), time.monotonic())
+                next_sample = now + self.settings.sample_seconds
+                continue
+
+            next_preview = max(self._next_camera_preview(now), next_preview_attempt)
+            if now >= next_preview:
+                camera.preview(self)
+                next_preview_attempt = now + PREVIEW_FRAME_SECONDS
+                continue
+
+            self.camera_wakeup.wait(max(0, min(next_sample, next_preview) - time.monotonic()))
 
     def run_worker(self):
         if self.demo:
@@ -217,7 +252,7 @@ class Monitor:
         while not self.stop_requested.is_set():
             try:
                 with CameraSource(self.settings.camera, self.settings.desks) as camera:
-                    self.sample(lambda: camera.read(preview=self))
+                    self.sample_camera(camera)
             except (OSError, RuntimeError) as error:
                 self.mark_offline(error)
                 self.stop_requested.wait(5)
@@ -225,6 +260,12 @@ class Monitor:
     def set_demo_paused(self, paused):
         with self.lock:
             self.demo_paused = paused
+
+    def report_dates(self):
+        with self.lock:
+            today = local_date(clock_ms(), self.settings.timezone)
+            dates = self.store.archived_dates(self._first_retained_day(today), today)
+        return {"today": today.isoformat(), "dates": dates}
 
     def daily_report(self, requested_day):
         with self.lock:
@@ -287,6 +328,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.respond(200, (STATIC_DIR / filename).read_bytes(), content_type)
         elif request.path == "/api/camera.jpg":
             self.respond_camera_preview()
+        elif request.path == "/api/report-dates":
+            self.respond_json(200, self.server.monitor.report_dates())
         elif request.path in ("/api/day", "/api/day.csv"):
             requested_day = parse_qs(request.query, keep_blank_values=True).get("date", [None])[-1]
             try:

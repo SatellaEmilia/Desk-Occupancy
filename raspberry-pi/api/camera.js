@@ -1,3 +1,4 @@
+const { createHash } = require("node:crypto");
 const { authenticateDashboard, SESSION_HEADERS } = require("../hosted/dashboard-auth");
 const { authenticatePublisher, matchesBearer, requestSource, send } = require("../hosted/http");
 const {
@@ -32,7 +33,13 @@ async function viewCamera(req, res) {
       send(res, 503, { error: "Waiting for a camera frame" }, undefined, SESSION_HEADERS);
       return;
     }
-    send(res, 200, frame, "image/jpeg", { ...SESSION_HEADERS, "Cross-Origin-Resource-Policy": "same-origin" });
+    const etag = `"${createHash("sha256").update(frame).digest("base64url")}"`;
+    const headers = { ...SESSION_HEADERS, "Cross-Origin-Resource-Policy": "same-origin", ETag: etag };
+    if (req.headers["if-none-match"] === etag) {
+      send(res, 304, undefined, "image/jpeg", headers);
+      return;
+    }
+    send(res, 200, frame, "image/jpeg", headers);
   } catch {
     send(res, 503, { error: "Camera storage is unavailable" }, undefined, SESSION_HEADERS);
   }

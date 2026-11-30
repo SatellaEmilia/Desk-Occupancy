@@ -124,6 +124,16 @@ class OccupancyStore:
             self.connection.execute("DELETE FROM hourly_occupancy WHERE day < ?", (stamp,))
             self.connection.execute("DELETE FROM daily_desks WHERE day < ?", (stamp,))
 
+    def archived_dates(self, first_day, today):
+        bounds = {"first": first_day.isoformat(), "today": today.isoformat()}
+        rows = self.connection.execute("""
+            SELECT day FROM daily_desks WHERE day >= :first AND day < :today
+            UNION
+            SELECT day FROM hourly_occupancy WHERE day >= :first AND day < :today
+            ORDER BY day
+        """, bounds)
+        return [day for (day,) in rows]
+
     def report(self, day, desk_statuses):
         start_ms, end_ms = day_bounds(day, self.zone)
         hours = {stamp: [0, 0] for stamp in range(start_ms, end_ms, HOUR_MS)}
