@@ -7,7 +7,9 @@ from shutil import copyfile
 from .server import STATIC_DIR
 
 
-ASSETS = ("app.js", "report-source.js", "demo.js", "style.css", "excel-report.js", "zip.js")
+ASSETS = (
+    "app.js", "calendar.js", "report-source.js", "demo.js", "style.css", "calendar.css", "excel-report.js", "zip.js",
+)
 
 
 def export_pages(destination):

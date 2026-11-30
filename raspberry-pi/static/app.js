@@ -1,6 +1,8 @@
 import { createReportSource } from "./report-source.js";
+import { enhanceReportDate } from "./calendar.js";
 
 const reportDate = document.getElementById("reportDate");
+const syncCalendar = enhanceReportDate(reportDate);
 const previousDay = document.getElementById("previousDay");
 const nextDay = document.getElementById("nextDay");
 const exportExcel = document.getElementById("exportExcel");
@@ -523,6 +525,7 @@ function render(data) {
   reportDate.max = data.today;
   reportDate.value = data.date;
   reportDate.disabled = false;
+  syncCalendar();
   previousDay.disabled = false;
   nextDay.disabled = data.date >= data.today;
   exportExcel.disabled = exportingExcel;
@@ -630,6 +633,7 @@ function changeDay(value) {
 
   requestedDate = value > reportDate.max ? reportDate.max : value;
   reportDate.value = requestedDate;
+  syncCalendar();
   followsToday = requestedDate === reportDate.max;
   nextDay.disabled = followsToday;
   loadDay(followsToday ? "" : requestedDate);
