@@ -26,7 +26,7 @@ Open the [published dashboard demo](https://satellaemilia.github.io/Desk-Occupan
 python -m desk_monitor export-pages pages
 ```
 
-The `pages` folder contains the website files. Place them at the root of the GitHub Pages publishing branch. The hosted dashboard generates six simulated desk readings in each browser and includes daily reports and CSV export. The Raspberry Pi's live readings and reports stay on the Pi.
+The `pages` folder contains the generated demo. The GitHub Pages workflow uses the same exporter and publishes its output on pushes to `main` once the repository uses GitHub Actions as the Pages source. Each browser simulates six desks and can download daily Excel and CSV reports. Live reports use the Pi dashboard and the optional Vercel sync described below.
 
 ## Set up a Raspberry Pi
 
@@ -198,6 +198,42 @@ python -m desk_monitor.sync --config data/vercel-sync.json
 Sync sends current desk states and occupancy durations about every 30 seconds. On the first run and after an outage, it uploads all retained daily reports that Vercel has yet to acknowledge. After each successful batch, it records the acknowledged dates in `data/vercel-sync.state.json` alongside the sync configuration so a restart can resume the upload. Run the sync as a user who can write to that folder. Add `--once` to send the current report and drain the retained backlog in one run.
 
 If the Pi stops sending fresh readings, the hosted dashboard shows **Camera offline** and keeps its recorded durations available. Upgrade and restart the Pi monitor and sync process together so sync can discover all retained report dates. The existing Vercel ingest endpoint accepts the replay batches.
+
+### Start monitoring and sync at boot
+
+After calibrating the camera and creating `data/vercel-sync.json`, stop any monitor or sync processes you started manually. Run the installer from the `raspberry-pi/` directory as the Pi user who owns the project and can access the camera.
+
+If you use an RTSP camera, save the URL in a private environment file so the boot service can read it. Create the file and set its permissions before adding the URL.
+
+```bash
+sudo touch /etc/desk-occupancy-camera.env
+sudo chmod 600 /etc/desk-occupancy-camera.env
+sudoedit /etc/desk-occupancy-camera.env
+```
+
+Add `DESK_CAMERA_RTSP_URL='rtsp://CAMERA_USER:CAMERA_PASSWORD@CAMERA_IP:554/stream1'`, using your camera credentials and IP. If your config sets `camera.url_env`, use that variable name instead. Use the same percent-encoded credentials as in your manual RTSP setup.
+
+Install and start both services with the Pi's system Python.
+
+```bash
+python3 -m desk_monitor.install_services
+```
+
+The monitor starts without a desktop session. Both services start on future boots and restart if their processes fail. Sync retries when Vercel or the local dashboard is temporarily unreachable. The installer uses port `8765` by default and matches `source_port` in your sync config if you use a different port.
+
+Check status and follow logs from both services.
+
+```bash
+systemctl status desk-occupancy-monitor.service desk-occupancy-sync.service
+sudo journalctl -u desk-occupancy-monitor.service -u desk-occupancy-sync.service -f
+```
+
+When recalibrating or using the desktop tracking preview with the same camera, stop both services first. Start them again when finished.
+
+```bash
+sudo systemctl stop desk-occupancy-monitor.service desk-occupancy-sync.service
+sudo systemctl start desk-occupancy-monitor.service desk-occupancy-sync.service
+```
 
 ### View the camera on Vercel
 
